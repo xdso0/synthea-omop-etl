@@ -1,0 +1,10 @@
+# 데이터와 산출물은 올리지 않는다
+/data/
+/vocab/
+/output/
+reports/*
+!reports/.gitkeep
+.pytest_tmp/
+__pycache__/
+*.pyc
+.pytest_cache/

@@ -1,0 +1,23 @@
+# 상대 경로는 이 파일이 있는 폴더 기준이다.
+[paths]
+synthea_dir = "data/synthea"          # patients.csv, encounters.csv ... 가 있는 폴더
+# CONCEPT.csv / CONCEPT_RELATIONSHIP.csv 가 있는 폴더들. 앞의 것이 우선.
+# Athena 에서 받은 전체 vocabulary 가 있으면 그 폴더 하나만 적으면 된다.
+vocab_dirs = ["vocab/synthea27nj", "vocab/gibleed"]
+output_dir = "output"
+report_dir = "reports"
+
+[etl]
+chunksize = 20000                     # 원본 CSV 를 몇 행씩 읽을지
+
+# Synthea ENCOUNTERCLASS → Visit concept.
+# 여기 없는 값(home, virtual, snf, hospice)은 visit_concept_id = 0 으로 두고 원래 값을 visit_source_value 에 남긴다.
+# 쓰는 vocabulary 부분집합에 Visit 표준 개념이 9201/9202/9203 셋뿐이라서 그렇다.
+# 전체 Athena vocabulary 를 쓰면 home = 581476 (Home Visit) 처럼 직접 채워 넣으면 된다.
+[visit_concept]
+inpatient = 9201
+ambulatory = 9202
+outpatient = 9202
+wellness = 9202
+emergency = 9203
+urgentcare = 9203

@@ -1,0 +1,6 @@
+START,STOP,PATIENT,ENCOUNTER,SYSTEM,CODE,DESCRIPTION
+2010-01-01,,p-aaa,e-1,SNOMED-CT,44054006,Diabetes (disorder)
+2010-01-01,2011-03-01,p-aaa,e-1,SNOMED-CT,15777000,Prediabetes (finding)
+2010-01-01,,p-aaa,e-1,SNOMED-CT,160903007,Full-time employment (finding)
+2010-01-01,,p-aaa,e-1,SNOMED-CT,11111111,Old code (finding)
+2019-06-01,,p-bbb,e-3,SNOMED-CT,99999999,Not in vocabulary (finding)

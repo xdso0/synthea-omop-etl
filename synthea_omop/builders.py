@@ -1,0 +1,184 @@
+"""Synthea CSV 한 덩어리(DataFrame) → CDM 행. 파일 입출력 없이 순수 함수로 둬서 테스트하기 쉽게 했다.
+
+이벤트 테이블의 PK(condition_occurrence_id 등)는 여기서 비워 두고, DuckDB 에 적재할 때 매긴다.
+"""
+import pandas as pd
+
+from .schema import DOMAIN_TABLE, EVENT_TABLES, TABLES
+
+EHR = 32817  # Type Concept 'EHR'. 모든 *_type_concept_id 에 쓴다.
+
+# OMOP 표준 concept (Gender / Race / Ethnicity 어휘). Synthea 값 → concept_id
+GENDER = {"M": 8507, "F": 8532}
+RACE = {"white": 8527, "black": 8516, "asian": 8515, "native": 8657, "hawaiian": 8557}
+ETHNICITY = {"hispanic": 38003563, "nonhispanic": 38003564}
+
+# Synthea 원본 파일별 설정. vocabulary 는 SYSTEM 컬럼이 없을 때 쓰는 기본값.
+SOURCES = {
+    "conditions": dict(domain="Condition", vocabulary="SNOMED", start="START", end="STOP"),
+    "procedures": dict(domain="Procedure", vocabulary="SNOMED", start="START", end="STOP"),
+    "medications": dict(domain="Drug", vocabulary="RxNorm", start="START", end="STOP"),
+    "immunizations": dict(domain="Drug", vocabulary="CVX", start="DATE", end="DATE"),
+    # observations 의 기본 도메인은 TYPE 에 따라 정한다(numeric → Measurement, 그 외 → Observation)
+    "observations": dict(domain=None, vocabulary="LOINC", start="DATE", end=None),
+}
+SYSTEM_ALIAS = {"SNOMED-CT": "SNOMED", "http://snomed.info/sct": "SNOMED",
+                "http://loinc.org": "LOINC", "http://www.nlm.nih.gov/research/umls/rxnorm": "RxNorm"}
+
+
+def to_ts(s):
+    """'2016-12-28T22:25:54Z' 와 '2016-12-28' 둘 다 받는다. 빈 문자열은 NaT. UTC 로 두고 tz 는 뗀다."""
+    return pd.to_datetime(s, utc=True, errors="coerce", format="ISO8601").dt.tz_localize(None)
+
+
+def conform(df, table):
+    """컬럼 순서·타입을 v5.3 정의에 맞춘다. 없는 컬럼은 NULL, 문자열은 정의된 길이로 자른다."""
+    out = pd.DataFrame(index=df.index)
+    for col, typ, _ in TABLES[table]:
+        s = df[col] if col in df else pd.Series(pd.NA, index=df.index)
+        if typ == "INTEGER":
+            s = pd.to_numeric(s, errors="coerce").astype("Int64")
+        elif typ == "NUMERIC":
+            s = pd.to_numeric(s, errors="coerce").astype("float64")
+        elif typ in ("DATE", "TIMESTAMP"):
+            s = pd.to_datetime(s, errors="coerce")
+            s = s.dt.normalize() if typ == "DATE" else s
+        else:
+            s = s.astype("string").replace("", pd.NA)
+            if typ.startswith("VARCHAR("):
+                s = s.str.slice(0, int(typ[8:-1]))
+        out[col] = s
+    return out.reset_index(drop=True)
+
+
+def build_person(patients, person_ids):
+    birth = to_ts(patients.BIRTHDATE)
+    df = pd.DataFrame({
+        "person_id": person_ids.get(patients.Id),
+        "gender_concept_id": patients.GENDER.map(GENDER).fillna(0),
+        "year_of_birth": birth.dt.year,
+        "month_of_birth": birth.dt.month,
+        "day_of_birth": birth.dt.day,
+        "birth_datetime": birth,
+        "race_concept_id": patients.RACE.map(RACE).fillna(0),
+        "ethnicity_concept_id": patients.ETHNICITY.map(ETHNICITY).fillna(0),
+        "person_source_value": patients.Id,
+        "gender_source_value": patients.GENDER,
+        "gender_source_concept_id": 0,
+        "race_source_value": patients.RACE,
+        "race_source_concept_id": 0,
+        "ethnicity_source_value": patients.ETHNICITY,
+        "ethnicity_source_concept_id": 0,
+    })
+    return conform(df, "person")
+
+
+def build_death(patients, person_ids):
+    dead = patients[patients.DEATHDATE.fillna("") != ""]
+    d = to_ts(dead.DEATHDATE)
+    df = pd.DataFrame({"person_id": person_ids.get(dead.Id), "death_date": d,
+                       "death_datetime": d, "death_type_concept_id": EHR})
+    return conform(df, "death")
+
+
+def build_visits(encounters, person_ids, visit_ids, visit_concepts):
+    start, end = to_ts(encounters.START), to_ts(encounters.STOP)
+    end = end.fillna(start)
+    df = pd.DataFrame({
+        "visit_occurrence_id": visit_ids.get(encounters.Id),
+        "person_id": person_ids.get(encounters.PATIENT),
+        "visit_concept_id": encounters.ENCOUNTERCLASS.map(visit_concepts).fillna(0),
+        "visit_start_date": start, "visit_start_datetime": start,
+        "visit_end_date": end, "visit_end_datetime": end,
+        "visit_type_concept_id": EHR,
+        "visit_source_value": encounters.ENCOUNTERCLASS,
+        "visit_source_concept_id": 0,
+    })
+    return conform(df, "visit_occurrence")
+
+
+def normalize(chunk, source, person_ids, visit_ids):
+    """원본 파일마다 다른 컬럼을 공통 모양으로 맞춘다."""
+    spec = SOURCES[source]
+    # 옛 Synthea(2020년 무렵)의 procedures.csv 는 START/STOP 대신 DATE 하나만 있다
+    start = to_ts(chunk[spec["start"] if spec["start"] in chunk else "DATE"])
+    end = (to_ts(chunk[spec["end"]]) if spec["end"] in chunk
+           else pd.Series(pd.NaT, index=chunk.index, dtype="datetime64[ns]"))
+    vocab = (chunk.SYSTEM.replace(SYSTEM_ALIAS) if "SYSTEM" in chunk
+             else pd.Series(spec["vocabulary"], index=chunk.index))
+    if source == "observations":
+        numeric = chunk.TYPE == "numeric"
+        default = numeric.map({True: "Measurement", False: "Observation"})
+        value = chunk.VALUE
+        unit = chunk.UNITS
+    else:
+        numeric = pd.Series(False, index=chunk.index)
+        default = pd.Series(spec["domain"], index=chunk.index)
+        value = unit = pd.Series(pd.NA, index=chunk.index, dtype="string")
+    return pd.DataFrame({
+        "source": source,
+        "person_id": person_ids.get(chunk.PATIENT),
+        "visit_occurrence_id": visit_ids.get(chunk.ENCOUNTER),
+        "start": start, "end": end,
+        "vocabulary_id": vocab, "code": chunk.CODE, "description": chunk.DESCRIPTION,
+        "value": value, "value_num": pd.to_numeric(value.where(numeric), errors="coerce"),
+        "unit": unit, "default_domain": default,
+    })
+
+
+def map_codes(ev, lookup):
+    """표준 concept 을 붙이고 들어갈 도메인을 정한다. 매핑 대상이 여럿이면 행이 여럿이 된다.
+
+    표준 concept 의 도메인이 우리가 만드는 5개 테이블 중 하나면 그쪽으로 보낸다.
+    매핑이 없거나 도메인이 그 밖(Device 등)이면 원본 파일의 기본 테이블에 남긴다.
+    """
+    ev = ev.merge(lookup, how="left", left_on=["vocabulary_id", "code"],
+                  right_on=["vocabulary_id", "concept_code"]).drop(columns="concept_code")
+    ev["source_concept_id"] = ev.source_concept_id.fillna(0).astype("int64")
+    ev["concept_id"] = ev.concept_id.fillna(0).astype("int64")
+    ev["domain"] = ev.domain_id.where(ev.domain_id.isin(DOMAIN_TABLE.keys()), ev.default_domain)
+    return ev
+
+
+def to_table(ev, table, units):
+    """공통 모양의 이벤트 → 특정 CDM 테이블 행."""
+    p, start_col, end_col = EVENT_TABLES[table]
+    df = pd.DataFrame({
+        "person_id": ev.person_id,
+        f"{p}_concept_id": ev.concept_id,
+        start_col: ev.start,
+        start_col.replace("_date", "_datetime"): ev.start,
+        f"{p}_type_concept_id": EHR,
+        "visit_occurrence_id": ev.visit_occurrence_id,
+        f"{p}_source_value": ev.code,
+        f"{p}_source_concept_id": ev.source_concept_id,
+    })
+    if table == "drug_exposure":
+        # 종료일은 필수. 없거나 시작보다 앞서면 시작일로 두고, 원본 STOP 은 verbatim_end_date 에 남긴다.
+        end = ev.end.where(ev.end >= ev.start, ev.start)
+        df[end_col], df["drug_exposure_end_datetime"] = end, end
+        df["verbatim_end_date"] = ev.end
+    elif end_col:
+        df[end_col], df[end_col.replace("_date", "_datetime")] = ev.end, ev.end
+    if table in ("measurement", "observation"):
+        df["value_as_number"] = ev.value_num
+        df["unit_source_value"] = ev.unit
+        has_unit = ev.unit.fillna("") != ""  # 단위가 있는데 UCUM 에 없으면 0, 단위가 없으면 NULL
+        df["unit_concept_id"] = ev.unit.map(units).fillna(0).where(has_unit)
+        if table == "measurement":
+            df["value_source_value"] = ev.value
+        else:
+            df["value_as_string"] = ev.value.where(ev.value_num.isna())
+    return conform(df, table)
+
+
+def build_events(chunk, source, vocab, person_ids, visit_ids):
+    """원본 한 덩어리 → ({테이블명: DataFrame}, 매핑 결과가 붙은 이벤트).
+
+    이벤트 쪽은 통계·미매핑 보고용이고, 환자를 못 찾았거나 시작일이 없어 버린 행은 kept=False 로 남는다.
+    """
+    ev = map_codes(normalize(chunk, source, person_ids, visit_ids), vocab.lookup)
+    ev["kept"] = ev.person_id.notna() & ev.start.notna()
+    out = {DOMAIN_TABLE[d]: to_table(g, DOMAIN_TABLE[d], vocab.units)
+           for d, g in ev[ev.kept].groupby("domain", sort=False)}
+    return out, ev

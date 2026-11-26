@@ -1,0 +1,21 @@
+concept_id,concept_name,domain_id,vocabulary_id,concept_class_id,standard_concept,concept_code,valid_start_date,valid_end_date,invalid_reason
+1001,Diabetes,Condition,SNOMED,Clinical Finding,S,44054006,1970-01-01,2099-12-31,
+1002,Prediabetes (old),Condition,SNOMED,Clinical Finding,,15777000,1970-01-01,2002-01-31,U
+1003,Prediabetes,Condition,SNOMED,Clinical Finding,S,714628002,1970-01-01,2099-12-31,
+1004,Full-time employment,Observation,SNOMED,Social Context,S,160903007,1970-01-01,2099-12-31,
+1005,Metformin 500 MG Oral Tablet,Drug,RxNorm,Clinical Drug,S,860975,1970-01-01,2099-12-31,
+1006,Influenza vaccine,Drug,CVX,CVX,S,140,1970-01-01,2099-12-31,
+1007,Body height,Measurement,LOINC,Clinical Observation,S,8302-2,1970-01-01,2099-12-31,
+1008,Tobacco smoking status,Observation,LOINC,Clinical Observation,S,72166-2,1970-01-01,2099-12-31,
+1009,centimeter,Unit,UCUM,Unit,S,cm,1970-01-01,2099-12-31,
+1010,Spirometry,Procedure,SNOMED,Procedure,S,127783003,1970-01-01,2099-12-31,
+1011,Face mask,Device,SNOMED,Physical Object,S,261352009,1970-01-01,2099-12-31,
+1012,Old code with dead mapping,Condition,SNOMED,Clinical Finding,,11111111,1970-01-01,2002-01-31,D
+1013,Hemoglobin A1c measurement,Measurement,SNOMED,Procedure,S,43396009,1970-01-01,2099-12-31,
+8507,MALE,Gender,Gender,Gender,S,M,1970-01-01,2099-12-31,
+8532,FEMALE,Gender,Gender,Gender,S,F,1970-01-01,2099-12-31,
+9201,Inpatient Visit,Visit,Visit,Visit,S,IP,1970-01-01,2099-12-31,
+9202,Outpatient Visit,Visit,Visit,Visit,S,OP,1970-01-01,2099-12-31,
+9203,Emergency Room Visit,Visit,Visit,Visit,S,ER,1970-01-01,2099-12-31,
+38003563,Hispanic or Latino,Ethnicity,Ethnicity,Ethnicity,S,Hispanic,1970-01-01,2099-12-31,
+38003564,Not Hispanic or Latino,Ethnicity,Ethnicity,Ethnicity,S,Not Hispanic,1970-01-01,2099-12-31,

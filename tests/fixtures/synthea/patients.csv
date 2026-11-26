@@ -1,0 +1,3 @@
+Id,BIRTHDATE,DEATHDATE,SSN,FIRST,LAST,RACE,ETHNICITY,GENDER
+p-aaa,1980-01-02,,999-00-0001,Test1,Person1,white,nonhispanic,M
+p-bbb,1990-05-06,2020-01-01,999-00-0002,Test2,Person2,asian,hispanic,F

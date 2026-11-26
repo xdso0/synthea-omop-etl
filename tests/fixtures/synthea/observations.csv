@@ -1,0 +1,5 @@
+DATE,PATIENT,ENCOUNTER,CATEGORY,CODE,DESCRIPTION,VALUE,UNITS,TYPE
+2010-01-01T10:00:00Z,p-aaa,e-1,vital-signs,8302-2,Body Height,180.5,cm,numeric
+2010-01-01T10:00:00Z,p-aaa,e-1,social-history,72166-2,Tobacco smoking status,Never smoked tobacco (finding),,text
+2010-01-01T10:00:00Z,p-aaa,e-1,,QALY,QALY,20.0,a,numeric
+2019-06-01T09:00:00Z,p-bbb,e-3,survey,XYZ-1,Unknown survey item,Some answer,,text
