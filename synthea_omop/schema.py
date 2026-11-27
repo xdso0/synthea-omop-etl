@@ -1,4 +1,4 @@
-"""OMOP CDM v5.3 테이블 정의 (이 프로젝트가 만드는 8개 테이블만).
+"""OMOP CDM v5.3 테이블 정의 (이 프로젝트가 만드는 테이블만).
 
 OHDSI CommonDataModel v5.3 DDL 을 보고 옮겨 적었다. 컬럼 순서와 NULL 여부를 그대로 따른다.
 형식: (컬럼명, 타입, NOT NULL 여부)
@@ -152,6 +152,23 @@ TABLES = {
         ("unit_source_value", "VARCHAR(50)", False),
         ("qualifier_source_value", "VARCHAR(50)", False),
     ],
+    "device_exposure": [
+        ("device_exposure_id", "INTEGER", True),
+        ("person_id", "INTEGER", True),
+        ("device_concept_id", "INTEGER", True),
+        ("device_exposure_start_date", "DATE", True),
+        ("device_exposure_start_datetime", "TIMESTAMP", False),
+        ("device_exposure_end_date", "DATE", False),
+        ("device_exposure_end_datetime", "TIMESTAMP", False),
+        ("device_type_concept_id", "INTEGER", True),
+        ("unique_device_id", "VARCHAR(50)", False),
+        ("quantity", "INTEGER", False),
+        ("provider_id", "INTEGER", False),
+        ("visit_occurrence_id", "INTEGER", False),
+        ("visit_detail_id", "INTEGER", False),
+        ("device_source_value", "VARCHAR(50)", False),
+        ("device_source_concept_id", "INTEGER", False),
+    ],
     "death": [
         ("person_id", "INTEGER", True),
         ("death_date", "DATE", True),
@@ -173,6 +190,7 @@ EVENT_TABLES = {
     "procedure_occurrence": ("procedure", "procedure_date", None),
     "measurement": ("measurement", "measurement_date", None),
     "observation": ("observation", "observation_date", None),
+    "device_exposure": ("device", "device_exposure_start_date", "device_exposure_end_date"),
 }
 
 # 표준 개념의 domain_id → 들어갈 CDM 테이블
@@ -182,6 +200,7 @@ DOMAIN_TABLE = {
     "Procedure": "procedure_occurrence",
     "Measurement": "measurement",
     "Observation": "observation",
+    "Device": "device_exposure",
 }
 
 

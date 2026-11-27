@@ -27,8 +27,8 @@ flowchart LR
 | encounters | visit_occurrence |
 | conditions | condition_occurrence (표준 도메인에 따라 observation 등으로도 감) |
 | medications, immunizations | drug_exposure |
-| procedures | procedure_occurrence (Measurement 로 매핑되면 measurement 로) |
-| observations | TYPE=numeric 은 measurement, text 는 observation 이 기본값. 표준 도메인이 있으면 그쪽 |
+| procedures | procedure_occurrence (Measurement 로 매핑되면 measurement, Device 면 device_exposure 로) |
+| observations | TYPE=numeric 은 measurement, text 는 observation 이 기본값. 표준 도메인이 있으면 그쪽. 사망원인(LOINC 69453-9)은 death 로, QALY·DALY·QOLS 는 넣지 않음 |
 | (모든 이벤트) | observation_period |
 
 ## 준비물
@@ -77,7 +77,7 @@ python -m pytest                                          # 테스트
 
 Python 3.11 이상(표준 라이브러리 `tomllib`). 결과물 위치:
 
-- `output/cdm.duckdb` CDM 테이블 9개 + QC 용 `concept`
+- `output/cdm.duckdb` CDM 테이블 10개 + QC 용 `concept`
 - `output/parquet/<table>.parquet`
 - `output/id_maps/person.csv`, `visit_occurrence.csv` UUID 와 정수 id 대응표
 - `reports/qc_report.md`, `reports/unmapped_codes.csv`, `reports/run_summary.json`
@@ -95,14 +95,23 @@ Windows 10, 12 스레드 CPU 에서 한 번씩 돌린 값입니다. 실행 시�
 | visit_occurrence | 7,548 | 53,346 |
 | condition_occurrence | 3,167 | 7,744 |
 | drug_exposure | 8,103 | 58,467 |
-| procedure_occurrence | 15,916 | 27,862 |
-| measurement | 61,716 | 293,309 |
-| observation | 28,631 | 14,139 |
+| procedure_occurrence | 15,907 | 27,862 |
+| device_exposure | 9 | 0 |
+| measurement | 58,503 | 262,946 |
+| observation | 28,619 | 14,123 |
 | death | 12 | 171 |
-| **실행 시간** | 4.5초 | 10.4초 |
+| **실행 시간** | 6.7초 | 16.1초 |
 
-원본 행은 하나도 버리지 않았습니다(환자나 시작일을 못 찾아 버린 행 0건). 한 코드가 표준 concept 여럿으로
-매핑되는 경우도 이 데이터에서는 없어서 원본 행 수와 CDM 행 수 합계가 같습니다.
+환자나 시작일을 못 찾아 버린 행은 0건입니다. 일부러 이벤트 테이블에 넣지 않은 행은 두 종류이고,
+건수를 `run_summary.json` 의 `sources.observations.excluded` 에 남깁니다.
+
+| 넣지 않은 행 | latest | apr2020 | 간 곳 |
+|---|---:|---:|---|
+| QALY, DALY, QOLS (`synthea_metric`) | 3,213 | 30,363 | 없음. Synthea 가 계산한 요약 지표라 잰 값이 아님 |
+| 사망원인 LOINC 69453-9 (`cause_of_death`) | 12 | 16 | death.cause_* |
+
+이 둘을 빼면 원본 행 수와 CDM 행 수 합계가 같습니다(한 코드가 표준 concept 여럿으로 매핑되는 경우가
+이 데이터에는 없습니다).
 
 ### 원본 파일별 매핑률
 
@@ -112,12 +121,13 @@ Windows 10, 12 스레드 CPU 에서 한 번씩 돌린 값입니다. 실행 시�
 | procedures | 56.7% | 140 / 259 | 96.1% | 7 / 137 |
 | medications | 88.8% | 39 / 139 | 81.7% | 4 / 131 |
 | immunizations | 88.2% | 5 / 21 | 96.2% | 2 / 18 |
-| observations | 92.5% | 40 / 215 | 88.5% | 5 / 125 |
+| observations | 96.1% | 37 / 211 | 98.4% | 2 / 121 |
 | encounters (visit) | 97.8% | home, virtual, snf, hospice | 100% | - |
 
 apr2020 쪽이 훨씬 잘 맞는 것은 Eunomia 용어 부분집합이 비슷한 시기 Synthea 데이터에서 뽑혔기 때문으로 보입니다.
 latest 에서 많이 빠지는 것은 치과 시술(SNOMED 1260009003 등)처럼 Eunomia 부분집합에 없는 코드들입니다.
-QALY, DALY, QOLS 는 Synthea 가 자체로 만든 코드라 LOINC 가 아니고, Athena 전체를 써도 매핑되지 않습니다.
+observations 매핑률은 QALY, DALY, QOLS 와 사망원인을 뺀 행 기준입니다. QALY 류는 Synthea 가 자체로 만든
+코드라 LOINC 가 아니고, Athena 전체를 써도 매핑되지 않습니다.
 
 ### 도메인 재배치
 
@@ -128,6 +138,7 @@ QALY, DALY, QOLS 는 Synthea 가 자체로 만든 코드라 LOINC 가 아니고,
 | conditions → observation | 850 | 639 |
 | procedures → measurement | 3,104 | 6,899 |
 | procedures → observation | 225 | 250 |
+| procedures → device_exposure | 9 | 0 |
 | procedures → condition_occurrence | 0 | 7 |
 | observations → procedure_occurrence | 0 | 37 |
 
@@ -136,24 +147,32 @@ Not in labor force 98), 교육 수준, 폭력 노출 같은 사회적 요인 코
 
 ### QC
 
-판정하는 검사 80개(허용 오차 없음, 1건이라도 걸리면 FAIL)와 수치만 보는 INFO 17개입니다.
+판정하는 검사 91개(허용 오차 없음, 1건이라도 걸리면 FAIL)와 수치만 보는 INFO 19개입니다.
 
 | | latest | apr2020 |
 |---|---:|---:|
-| PASS | 76 | 75 |
-| FAIL | 4 | 5 |
-| INFO | 17 | 17 |
+| PASS | 90 | 87 |
+| FAIL | 1 | 4 |
+| INFO | 19 | 19 |
 
-FAIL 내용은 이렇습니다. 고치지 않고 그대로 둔 이유도 적습니다.
+FAIL 내용은 이렇습니다. 처음 공개한 판(v1)에서는 latest 도 FAIL 4개였고, 그중 고친 것과 남긴 것을 나눠 적습니다.
 
-- **after_death** (latest: visit 12, observation 12, measurement 9 / apr2020: 5개 테이블 합계 112행).
-  latest 에서는 사망한 12명 모두 사망 2~8일 뒤에 wellness 방문이 하나씩 있고, 거기에 사망원인 기록
-  (LOINC 69453-9)이 붙어 있습니다. QALY, DALY, QOLS 는 사망 몇 달 뒤 날짜로도 나옵니다.
-  apr2020 은 QALY 류 78행을 빼면 전부 사망 다음 날 하루 차이입니다. 날짜 경계(UTC) 문제일 수도 있는데
-  확인하지는 않았습니다. 어느 쪽이든 원본이 그렇게 생긴 것이라 지우거나 날짜를 당기지 않았습니다.
-  분석할 때 걸러야 할 행이 있다는 걸 드러내는 게 QC 의 몫이라고 봤습니다.
-- **domain_conformance:procedure_concept_id** (latest 9행). SNOMED 261352009 "Face mask" 가 Device 도메인으로
-  매핑됩니다. device_exposure 테이블은 만들지 않아서 procedure_occurrence 에 남겨 두었고, QC 가 그걸 잡았습니다.
+- **after_death, visit_occurrence** (latest 12행, apr2020 9행). 남겨 둔 FAIL 입니다.
+  latest 에서는 사망한 12명 모두 사망 2~8일 뒤에 wellness 방문이 하나씩 있습니다. 사망원인 기록이 이 방문에
+  붙어 있어서 사망진단 절차로 보입니다. 방문 자체는 원본에 있는 사실이라 지우거나 날짜를 당기지 않았고,
+  분석할 때 걸러야 할 행이 있다는 걸 QC 가 드러내게 뒀습니다.
+- **after_death, 그 밖의 테이블** (apr2020: drug 9, procedure 13, measurement 2). 남겨 둔 FAIL 입니다.
+  전부 사망 다음 날 하루 차이입니다. 날짜 경계(UTC) 문제일 수도 있는데 확인하지는 않았습니다.
+- 고친 것 (v1 → 지금)
+  - **사망원인이 observation 에 있던 것** (latest 12행). LOINC 69453-9 의 VALUE 에는 코드 없이
+    'Overdose (disorder)' 같은 SNOMED 이름만 있습니다. 꼬리표를 떼고 폐기되지 않은 SNOMED concept 이름과
+    **정확히 하나** 맞을 때만 death.cause_source_concept_id 와 cause_concept_id 를 채우고, 못 찾으면 0 입니다.
+    이름은 cause_source_value 에 둡니다. latest 는 12명 중 7명, apr2020 은 사망원인이 있는 16명 모두 맞았습니다.
+    latest 의 나머지 5명(Overdose 등)은 쓴 용어 부분집합에 그 이름의 concept 이 없어서입니다.
+  - **QALY, DALY, QOLS 가 measurement 에 있던 것** (latest 9행이 사망 3~149일 뒤 날짜). 잰 값이 아니라
+    Synthea 가 계산해 넣는 요약 지표라 CDM 에 넣지 않고 건수만 남깁니다.
+  - **domain_conformance:procedure_concept_id** (latest 9행). SNOMED 261352009 "Face mask" 가 Device 도메인이라
+    procedure_occurrence 에 있으면 안 됩니다. device_exposure 테이블을 만들어 그쪽으로 보냅니다.
 
 나머지 검사(PK 중복, person/visit 외래키, 방문과 이벤트의 사람 일치, 필수값 NULL, 표준 concept 여부,
 종료일 ≥ 시작일, 출생 전 이벤트, 관찰기간 밖 이벤트)는 두 데이터 모두 0건입니다.
@@ -172,8 +191,8 @@ condition_occurrence_id 같은 이벤트 PK 는 DuckDB 에 넣을 때 모든 컬
 **원본 파일이 아니라 표준 concept 의 도메인으로 테이블을 정한다.** OMOP 의 약속은 "concept 이 어느 도메인이냐가
 행이 들어갈 테이블을 정한다" 입니다. Synthea 의 conditions 에는 고용 상태, 교육 수준 같은 finding 이 섞여 있고
 procedures 에는 검사(Measurement)가 섞여 있습니다. 파일 이름대로 넣으면 condition_occurrence 에
-"Full-time employment" 가 들어가 질환 코호트가 오염됩니다. 다만 이번에 만드는 다섯 개 테이블(condition,
-drug, procedure, measurement, observation) 밖의 도메인(Device 등)은 원래 자리에 두고 QC 에서 드러나게 했습니다.
+"Full-time employment" 가 들어가 질환 코호트가 오염됩니다. 다만 만드는 여섯 개 이벤트 테이블(condition,
+drug, procedure, device, measurement, observation) 밖의 도메인(Episode 등)은 원래 자리에 두고 QC 에서 드러나게 했습니다.
 
 **매핑 안 된 행도 버리지 않고 concept_id 0 으로 남긴다.** 버리면 원본과 행 수가 안 맞아도 이유를 알 수 없고,
 나중에 용어를 보강해도 다시 돌리기 전엔 그 기록이 없던 일이 됩니다. `*_source_value` 에 원래 코드를 두고,
@@ -195,14 +214,15 @@ DuckDB 에서 SQL 로 합니다. 이번 데이터 크기라면 pandas 로 한 �
 
 - **용어가 부분집합입니다.** 위 매핑률은 Athena 전체로 돌린 값이 아닙니다. Athena 전체로 돌리면 얼마나 오를지는
   돌려 보지 않아서 모릅니다. 탭 구분 Athena 형식을 읽는 부분은 작은 테스트 파일로만 확인했습니다.
-- **만드는 테이블이 9개뿐입니다.** device_exposure, provider, care_site, location, cost, payer_plan_period,
+- **만드는 테이블이 10개뿐입니다.** provider, care_site, location, cost, payer_plan_period,
   drug_era, condition_era 는 없습니다. allergies, careplans, devices, imaging_studies, supplies 는 읽지 않습니다.
 - **Visit 매핑이 거칩니다.** home, virtual, snf, hospice 는 쓴 용어에 해당 Visit concept 이 없어서 0 입니다
   (latest 169행). Athena 전체를 쓰면 `config.example.toml` 의 `[visit_concept]` 에 채우면 됩니다.
 - **observation_period 는 사람당 한 구간**입니다. 기록된 첫 이벤트부터 마지막 이벤트까지이고, 보험 가입 기간
   (payer_transitions)으로 나누지 않았습니다.
 - **'Maps to value' 를 쓰지 않습니다.** 질문과 답이 짝을 이루는 매핑(예: 흡연 상태 = 비흡연)을 value_as_concept_id 로
-  풀지 않고 텍스트로 value_as_string 에 둡니다. 사망원인도 death.cause_concept_id 로 옮기지 않았습니다.
+  풀지 않고 텍스트로 value_as_string 에 둡니다.
+- **사망원인은 이름 글자로 맞춥니다.** Synthea 가 코드를 주지 않아서입니다. 이름이 바뀐 concept 은 못 찾고 0 이 됩니다.
 - **QC 는 DataQualityDashboard 를 대신하지 않습니다.** 직접 고른 핵심 규칙만 SQL 로 짠 것입니다.
   다음 단계로 OHDSI DataQualityDashboard(R)를 이 DuckDB 에 돌려 보는 것을 생각하고 있습니다.
 
@@ -210,14 +230,14 @@ DuckDB 에서 SQL 로 합니다. 이번 데이터 크기라면 pandas 로 한 �
 
 ```
 synthea_omop/
-  schema.py    CDM v5.3 테이블 정의(9개)와 DuckDB DDL
+  schema.py    CDM v5.3 테이블 정의(10개)와 DuckDB DDL
   vocab.py     CONCEPT, CONCEPT_RELATIONSHIP 읽기, source code → 표준 concept 조회표
   ids.py       UUID → 정수 id 대응표
   builders.py  원본 한 청크 → CDM 행 (순수 함수)
   etl.py       설정 읽기, 청크 읽기, staging, DuckDB 적재, 보고서
   qc.py        품질 검사와 qc_report.md
   __main__.py  CLI
-tests/         손으로 만든 작은 Synthea 형식 fixture 와 테스트 13개
+tests/         손으로 만든 작은 Synthea 형식 fixture 와 테스트 14개
 ```
 
 ## 라이선스

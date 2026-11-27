@@ -12,6 +12,8 @@ concept_id,concept_name,domain_id,vocabulary_id,concept_class_id,standard_concep
 1011,Face mask,Device,SNOMED,Physical Object,S,261352009,1970-01-01,2099-12-31,
 1012,Old code with dead mapping,Condition,SNOMED,Clinical Finding,,11111111,1970-01-01,2002-01-31,D
 1013,Hemoglobin A1c measurement,Measurement,SNOMED,Procedure,S,43396009,1970-01-01,2099-12-31,
+1014,Overdose,Condition,SNOMED,Disorder,S,1149222004,1970-01-01,2099-12-31,
+1015,Overdose,Condition,SNOMED,Disorder,,55680006,1970-01-01,2002-01-31,U
 8507,MALE,Gender,Gender,Gender,S,M,1970-01-01,2099-12-31,
 8532,FEMALE,Gender,Gender,Gender,S,F,1970-01-01,2099-12-31,
 9201,Inpatient Visit,Visit,Visit,Visit,S,IP,1970-01-01,2099-12-31,

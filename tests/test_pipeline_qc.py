@@ -18,9 +18,9 @@ def test_end_to_end_and_qc(config):
     summary = run(cfg)
     out, rep = cfg["paths"]["output_dir"], cfg["paths"]["report_dir"]
     assert summary["rows"] == {
-        "person": 2, "observation_period": 2, "visit_occurrence": 3,
-        "condition_occurrence": 4, "drug_exposure": 3, "procedure_occurrence": 2,
-        "measurement": 3, "observation": 3, "death": 1}
+        "person": 2, "observation_period": 2, "visit_occurrence": 4,
+        "condition_occurrence": 4, "drug_exposure": 3, "procedure_occurrence": 1, "device_exposure": 1,
+        "measurement": 2, "observation": 3, "death": 1}
     assert (out / "parquet" / "measurement.parquet").exists()
     assert not (out / "staging").exists()
 
@@ -28,16 +28,23 @@ def test_end_to_end_and_qc(config):
     op = pd.read_parquet(out / "parquet" / "observation_period.parquet")
     assert op[["person_id", "observation_period_start_date", "observation_period_end_date"]] \
         .astype(str).values.tolist() == [["1", "2010-01-01", "2011-03-04"],
-                                         ["2", "2019-06-01", "2019-06-01"]]
+                                         ["2", "2019-06-01", "2020-01-03"]]
 
     # 미매핑 보고서
     um = pd.read_csv(rep / "unmapped_codes.csv", dtype=str)
-    assert set(um.code) == {"11111111", "99999999", "QALY", "XYZ-1"}
+    assert set(um.code) == {"11111111", "99999999", "XYZ-1"}  # 뺀 행(QALY, 사망원인)은 미매핑이 아니다
+    assert summary["sources"]["observations"]["excluded"] == {"cause_of_death": 1, "synthea_metric": 1}
 
-    # 깨끗한 fixture 에서 걸려야 하는 것은 Device 로 매핑된 시술 하나뿐
+    death = pd.read_parquet(out / "parquet" / "death.parquet")
+    assert death[["person_id", "cause_concept_id", "cause_source_value"]].values.tolist() == [
+        [2, 1014, "Overdose"]]
+
+    # 남는 FAIL 은 사망 후 방문 하나뿐이다. Synthea 는 사망 며칠 뒤 사망진단 방문(e-4)을 만든다.
+    # 방문 자체는 원본에 있는 사실이라 지우지 않고 FAIL 로 드러낸다.
     results = run_qc(out / "cdm.duckdb", rep / "qc_report.md")
     fails = {(r["check"], r["table"], r["n_fail"]) for r in results if r["status"] == "FAIL"}
-    assert fails == {("domain_conformance:procedure_concept_id", "procedure_occurrence", 1)}
+    assert fails == {("after_death", "visit_occurrence", 1)}
+    assert any(r["check"] == "domain_conformance:device_concept_id" and r["status"] == "PASS" for r in results)
     assert (rep / "qc_report.md").read_text(encoding="utf-8").startswith("# QC 보고서")
 
 

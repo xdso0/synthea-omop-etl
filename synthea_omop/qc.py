@@ -20,6 +20,7 @@ CONCEPT_DOMAIN = {
     ("procedure_occurrence", "procedure_concept_id"): "Procedure",
     ("measurement", "measurement_concept_id"): "Measurement",
     ("observation", "observation_concept_id"): "Observation",
+    ("device_exposure", "device_concept_id"): "Device",
     ("measurement", "unit_concept_id"): "Unit",
     ("observation", "unit_concept_id"): "Unit",
 }

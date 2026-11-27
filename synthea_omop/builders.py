@@ -22,6 +22,10 @@ SOURCES = {
     # observations 의 기본 도메인은 TYPE 에 따라 정한다(numeric → Measurement, 그 외 → Observation)
     "observations": dict(domain=None, vocabulary="LOINC", start="DATE", end=None),
 }
+# LOINC 'Cause of Death [US Standard Certificate of Death]'. VALUE 에 코드 없이 SNOMED 이름 글자만 있다.
+CAUSE_OF_DEATH = "69453-9"
+# Synthea 가 시뮬레이션 끝에 계산해 넣는 요약 지표. 잰 값이 아니고 사망 뒤 날짜로도 찍혀서 CDM 에서 뺀다.
+SYNTHEA_METRICS = {"QALY", "QOLS", "DALY"}
 SYSTEM_ALIAS = {"SNOMED-CT": "SNOMED", "http://snomed.info/sct": "SNOMED",
                 "http://loinc.org": "LOINC", "http://www.nlm.nih.gov/research/umls/rxnorm": "RxNorm"}
 
@@ -129,8 +133,8 @@ def normalize(chunk, source, person_ids, visit_ids):
 def map_codes(ev, lookup):
     """표준 concept 을 붙이고 들어갈 도메인을 정한다. 매핑 대상이 여럿이면 행이 여럿이 된다.
 
-    표준 concept 의 도메인이 우리가 만드는 5개 테이블 중 하나면 그쪽으로 보낸다.
-    매핑이 없거나 도메인이 그 밖(Device 등)이면 원본 파일의 기본 테이블에 남긴다.
+    표준 concept 의 도메인이 우리가 만드는 이벤트 테이블(DOMAIN_TABLE) 중 하나면 그쪽으로 보낸다.
+    매핑이 없거나 도메인이 그 밖(Episode 등)이면 원본 파일의 기본 테이블에 남긴다.
     """
     ev = ev.merge(lookup, how="left", left_on=["vocabulary_id", "code"],
                   right_on=["vocabulary_id", "concept_code"]).drop(columns="concept_code")
@@ -172,13 +176,44 @@ def to_table(ev, table, units):
     return conform(df, table)
 
 
+def death_causes(ev, vocab):
+    """사망원인 관찰 → death 의 cause_* 값. 'Overdose (disorder)' 에서 꼬리표를 떼고 SNOMED 이름과 맞춘다.
+
+    유효한(폐기 안 된) SNOMED concept 중 이름이 정확히 하나 맞을 때만 쓴다. 못 찾거나 여럿이면 0.
+    """
+    name = ev.value.str.replace(r"\s*\([^()]*\)$", "", regex=True)
+    c = vocab.concepts
+    # ponytail: 사망원인 행이 있는 청크마다 SNOMED 전체를 거른다. 느려지면 이름 색인을 한 번만 만든다.
+    hit = c[(c.vocabulary_id == "SNOMED") & (c.invalid_reason == "")
+            & c.concept_name.str.lower().isin(set(name.str.lower()))]
+    hit = hit.assign(k=hit.concept_name.str.lower()).drop_duplicates("k", keep=False)
+    src = name.str.lower().map(dict(zip(hit.k, hit.concept_id))).fillna(0).astype("int64")
+    std = vocab.lookup.dropna(subset=["concept_id"]).drop_duplicates("source_concept_id", keep=False)
+    return pd.DataFrame({
+        "person_id": ev.person_id, "cause_date": ev.start.dt.normalize(),
+        "cause_source_value": name.str.slice(0, 50),
+        "cause_concept_id": src.map(dict(zip(std.source_concept_id, std.concept_id))).fillna(0)
+                               .astype("int64"),
+        "cause_source_concept_id": src,
+    }).reset_index(drop=True)
+
+
 def build_events(chunk, source, vocab, person_ids, visit_ids):
     """원본 한 덩어리 → ({테이블명: DataFrame}, 매핑 결과가 붙은 이벤트).
 
     이벤트 쪽은 통계·미매핑 보고용이고, 환자를 못 찾았거나 시작일이 없어 버린 행은 kept=False 로 남는다.
+    이벤트 테이블에 넣지 않기로 한 행은 excluded 에 이유를 적는다(사망원인은 'death_cause' 로 따로 낸다).
     """
     ev = map_codes(normalize(chunk, source, person_ids, visit_ids), vocab.lookup)
-    ev["kept"] = ev.person_id.notna() & ev.start.notna()
+    ev["excluded"] = None
+    if source == "observations":
+        ev.loc[ev.code.isin(SYNTHEA_METRICS), "excluded"] = "synthea_metric"
+        ev.loc[ev.code == CAUSE_OF_DEATH, "excluded"] = "cause_of_death"
+    valid = ev.person_id.notna() & ev.start.notna()
+    ev["kept"] = valid & ev.excluded.isna()
     out = {DOMAIN_TABLE[d]: to_table(g, DOMAIN_TABLE[d], vocab.units)
            for d, g in ev[ev.kept].groupby("domain", sort=False)}
+    cause = ev[valid & (ev.excluded == "cause_of_death")]
+    if len(cause):
+        out["death_cause"] = death_causes(cause, vocab)
     return out, ev

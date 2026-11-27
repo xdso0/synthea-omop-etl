@@ -80,7 +80,7 @@ def run(cfg):
                 stage.write(table, df)
             # 보고용으로 필요한 컬럼만 모아 둔다(청크당 수십 KB)
             ev["mapped"] = ev.concept_id != 0
-            evs.append(ev.groupby(["source", "vocabulary_id", "code", "domain", "kept", "mapped"],
+            evs.append(ev.groupby(["source", "vocabulary_id", "code", "domain", "kept", "mapped", "excluded"],
                                   dropna=False)
                          .agg(rows=("code", "size"), description=("description", "first"))
                          .reset_index())
@@ -120,6 +120,18 @@ def load_duckdb(staging, db_path, concepts):
         else:
             con.execute(f"INSERT INTO {table} BY NAME SELECT * FROM {src}")
 
+    # 사망원인(관찰에서 모은 것)을 death 에 채운다. 한 사람에 여럿이면 가장 이른 것 하나.
+    causes = Path(staging) / "death_cause"
+    if causes.exists():
+        con.execute(f"""
+            UPDATE death SET cause_concept_id = c.cause_concept_id,
+                cause_source_value = c.cause_source_value,
+                cause_source_concept_id = c.cause_source_concept_id
+            FROM (SELECT * FROM read_parquet('{(causes / '*.parquet').as_posix()}')
+                  QUALIFY row_number() OVER (PARTITION BY person_id
+                                             ORDER BY cause_date, cause_source_value) = 1) c
+            WHERE death.person_id = c.person_id""")
+
     # observation_period: 사람마다 기록된 모든 이벤트의 첫날~마지막날 한 구간.
     # ponytail: 사람당 1구간. 보험 가입 기간(payer_transitions)으로 나누는 것은 하지 않았다.
     union = " UNION ALL ".join(
@@ -157,7 +169,9 @@ def write_reports(ev, db_path, rep, vocab, paths):
     sources = {}
     for s, g in ev.groupby("source"):
         k = g[g.kept]
-        sources[s] = {"rows": int(g.rows.sum()), "dropped": int(g[~g.kept].rows.sum()),
+        ex = g[g.excluded.notna()]
+        sources[s] = {"rows": int(g.rows.sum()), "dropped": int(g[~g.kept & g.excluded.isna()].rows.sum()),
+                      "excluded": {r: int(n) for r, n in ex.groupby("excluded").rows.sum().items()},
                       "mapped": int(k[k.mapped].rows.sum()),
                       "mapped_pct": round(100 * k[k.mapped].rows.sum() / max(k.rows.sum(), 1), 1),
                       "distinct_codes": int(k.code.nunique()),

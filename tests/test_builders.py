@@ -30,6 +30,7 @@ def test_visits_class_mapping_and_missing_stop(ids):
     assert rows(v, "visit_occurrence_id", "person_id", "visit_concept_id", "visit_source_value") == [
         (1, 1, 9202, "ambulatory"), (2, 1, 9201, "inpatient"),
         (3, 2, 0, "home"),  # 설정에 없는 class → 0, 원래 값은 남는다
+        (4, 2, 0, "wellness"),
     ]
     home = v.iloc[2]
     assert home.visit_end_datetime == home.visit_start_datetime == pd.Timestamp("2019-06-01 09:00")
@@ -69,27 +70,41 @@ def test_drug_end_date_rules(vocab, ids):
         (2, 1006, "140")]
 
 
-def test_procedures_routing_and_non_routable_domain(vocab, ids):
+def test_procedures_routing_to_measurement_and_device(vocab, ids):
     out, _ = build_events(read("procedures"), "procedures", vocab, *ids)
     assert rows(out["measurement"], "measurement_concept_id", "measurement_source_value") == [
         (1013, "43396009")]  # SNOMED 시술이지만 표준 도메인이 Measurement
-    # Device 는 만들지 않는 테이블이라 원래 자리(procedure)에 남는다. QC 의 도메인 검사가 잡아낸다.
+    # Face mask 는 표준 도메인이 Device 라 device_exposure 로 간다
+    assert rows(out["device_exposure"], "device_concept_id", "device_source_value",
+                "device_exposure_start_date", "device_exposure_end_date") == [
+        (1011, "261352009", pd.Timestamp("2019-06-01"), pd.Timestamp("2019-06-01"))]  # DATE 열이라 시각은 잘린다
     assert rows(out["procedure_occurrence"], "procedure_concept_id", "procedure_source_value") == [
-        (1010, "127783003"), (1011, "261352009")]
+        (1010, "127783003")]
 
 
 def test_observations_numeric_text_and_units(vocab, ids):
-    out, _ = build_events(read("observations"), "observations", vocab, *ids)
+    out, ev = build_events(read("observations"), "observations", vocab, *ids)
     assert rows(out["measurement"], "measurement_concept_id", "value_as_number", "unit_concept_id",
                 "unit_source_value", "measurement_source_value") == [
         (1007, 180.5, 1009, "cm", "8302-2"),
-        (0, 20.0, 0, "a", "QALY"),  # 미매핑 numeric → measurement, 모르는 단위 → 0
     ]
     assert rows(out["observation"], "observation_concept_id", "value_as_number", "value_as_string",
                 "unit_concept_id", "observation_source_value") == [
         (1008, None, "Never smoked tobacco (finding)", None, "72166-2"),
         (0, None, "Some answer", None, "XYZ-1"),  # 미매핑 text → observation
     ]
+    # 사망원인은 death 로, Synthea 계산 지표(QALY 등)는 CDM 에 넣지 않고 이유를 남긴다
+    assert rows(ev[ev.excluded.notna()], "code", "excluded", "kept") == [
+        ("QALY", "synthea_metric", False), ("69453-9", "cause_of_death", False)]
+
+
+def test_cause_of_death_goes_to_death(vocab, ids):
+    out, _ = build_events(read("observations"), "observations", vocab, *ids)
+    # 원본은 SNOMED 이름 글자뿐이다. 꼬리표 '(disorder)' 를 떼고 유효한 SNOMED 이름과 맞춘다.
+    # 같은 이름의 폐기 concept(1015)은 후보에서 뺀다.
+    assert rows(out["death_cause"], "person_id", "cause_date", "cause_source_value",
+                "cause_concept_id", "cause_source_concept_id") == [
+        (2, pd.Timestamp("2020-01-03"), "Overdose", 1014, 1014)]
 
 
 def test_rows_without_known_person_are_dropped_not_lost(vocab, ids):
