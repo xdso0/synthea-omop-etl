@@ -1,5 +1,7 @@
 # synthea-omop-etl
 
+![tests](https://github.com/xdso0/synthea-omop-etl/actions/workflows/tests.yml/badge.svg)
+
 Synthea 가 만든 가상 환자 CSV 를 OMOP CDM v5.3 으로 바꾸는 작은 ETL 입니다.
 변환 결과는 DuckDB 파일 하나와 테이블별 Parquet 으로 나오고, 직접 짠 품질 검사(QC)를 돌려서
 몇 건이 어떤 규칙에 걸렸는지 숫자로 남깁니다.
@@ -65,6 +67,7 @@ curl -LO https://raw.githubusercontent.com/OHDSI/EunomiaDatasets/main/datasets/G
 Synthea27Nj 쪽은 환자 27명 데이터에 실제로 나온 concept 만 담은 2,294개짜리이고, GiBleed 에서
 Gender 와 CVX(백신) concept 을 보탰습니다. 합쳐서 2,436개입니다. 그래서 아래 매핑률은
 **이 ETL 의 성능이 아니라 이 부분집합이 원본 코드를 얼마나 덮는지**를 보여 주는 숫자입니다.
+Athena 전체로 같은 코드를 돌린 결과는 [아래](#athena-전체-용어로-돌린-결과)에 따로 적었습니다.
 
 ## 실행
 
@@ -162,7 +165,10 @@ FAIL 내용은 이렇습니다. 처음 공개한 판(v1)에서는 latest 도 FAI
   붙어 있어서 사망진단 절차로 보입니다. 방문 자체는 원본에 있는 사실이라 지우거나 날짜를 당기지 않았고,
   분석할 때 걸러야 할 행이 있다는 걸 QC 가 드러내게 뒀습니다.
 - **after_death, 그 밖의 테이블** (apr2020: drug 9, procedure 13, measurement 2). 남겨 둔 FAIL 입니다.
-  전부 사망 다음 날 하루 차이입니다. 날짜 경계(UTC) 문제일 수도 있는데 확인하지는 않았습니다.
+  33행 모두 사망 다음 날, 그것도 UTC 기준 00시~02시대(최대 02:59)입니다. DEATHDATE 는 시각 없는 날짜이고
+  이벤트 시각은 UTC 라서, 미국 동부(UTC-5) 현지 시각으로는 사망 당일 저녁입니다. 시간대 차이로 날짜가 하루
+  밀린 것으로 보입니다. Synthea 가 DEATHDATE 를 어느 시간대로 쓰는지는 문서로 확인하지 못해서 날짜를 고치지는
+  않았습니다.
 - 고친 것 (v1 → 지금)
   - **사망원인이 observation 에 있던 것** (latest 12행). LOINC 69453-9 의 VALUE 에는 코드 없이
     'Overdose (disorder)' 같은 SNOMED 이름만 있습니다. 꼬리표를 떼고 폐기되지 않은 SNOMED concept 이름과
@@ -178,6 +184,33 @@ FAIL 내용은 이렇습니다. 처음 공개한 판(v1)에서는 latest 도 FAI
 종료일 ≥ 시작일, 출생 전 이벤트, 관찰기간 밖 이벤트)는 두 데이터 모두 0건입니다.
 INFO 의 `concept_not_in_vocab:race_concept_id` 가 100% 인 것은 Race concept(8527 등)이 쓴 용어 부분집합에
 없어서입니다. 값 자체는 OMOP 표준 id 를 코드에 적어 넣었습니다.
+
+### Athena 전체 용어로 돌린 결과
+
+같은 코드와 설정에서 `vocab_dirs` 만 2026년 10월에 Athena 에서 받은 전체 용어(concept 10,167,185개)로 바꿔
+돌린 값입니다. Visit 매핑(`[visit_concept]`)은 위와 같게 두었습니다.
+
+| 원본 | latest 매핑률 | 미매핑 코드 / 전체 | apr2020 매핑률 | 미매핑 코드 / 전체 |
+|---|---:|---:|---:|---:|
+| conditions | 99.6% | 3 / 188 | 98.5% | 2 / 129 |
+| procedures | 99.5% | 2 / 259 | 99.1% | 2 / 137 |
+| medications | 100% | 0 / 139 | 100% | 0 / 131 |
+| immunizations | 100% | 0 / 21 | 100% | 0 / 18 |
+| observations | 99.8% | 4 / 211 | 99.97% | 8 / 121 |
+| 사망원인 | 11 / 12명 | | 16 / 16명 | |
+| **QC** | 89 PASS, 2 FAIL | | 86 PASS, 5 FAIL | |
+| **실행 시간** | 7분 6초 | | 12분 39초 | |
+
+- 부분집합에서 60% 안팎이던 conditions, procedures 가 98~100% 로 오릅니다. 앞의 낮은 매핑률이 코드 문제가
+  아니라 용어 범위 문제였다는 확인입니다.
+- latest 에 남은 미매핑은 LOINC 로 표시됐지만 SNOMED 코드로 보이는 시력 검사(413077008 등), Synthea 가
+  만든 가짜 코드(X9999-1, X9999-2), 치과 시술 1개 등입니다. 원본 표기가 틀린 것은 고치지 않았습니다.
+- 사망원인 1명(Chronic obstructive bronchitis)은 Athena 에도 그 이름의 유효한 concept 이 없습니다.
+- **새로 생긴 FAIL 은 domain_conformance 하나씩입니다.** latest observation 1행(LOINC 70006-2), apr2020
+  measurement 51행(LOINC 75443-2). 둘 다 표준 도메인이 Note 인데, 이 ETL 은 note 테이블을 만들지 않아서
+  원래 자리에 남았고 QC 가 잡은 것입니다. 부분집합에는 이 concept 이 없어서 드러나지 않았습니다.
+  나머지 FAIL 은 위의 after_death 와 같습니다.
+- 시간은 대부분 용어 파일을 읽는 데 씁니다. 부분집합으로는 수 초입니다.
 
 ## 내가 결정한 것
 
@@ -212,9 +245,9 @@ DuckDB 에서 SQL 로 합니다. 이번 데이터 크기라면 pandas 로 한 �
 
 ## 한계
 
-- **용어가 부분집합입니다.** 위 매핑률은 Athena 전체로 돌린 값이 아닙니다. Athena 전체로 돌리면 얼마나 오를지는
-  돌려 보지 않아서 모릅니다. 탭 구분 Athena 형식을 읽는 부분은 작은 테스트 파일로만 확인했습니다.
-- **만드는 테이블이 10개뿐입니다.** provider, care_site, location, cost, payer_plan_period,
+- **결과 표의 기본값은 용어 부분집합입니다.** Athena 전체로 돌린 값은 따로 적었습니다. 전체 용어도 통째로
+  메모리에 올립니다(이번 PC 는 64GB). 필요한 어휘만 골라 읽는 기능은 없고, 메모리 사용량은 재지 않았습니다.
+- **만드는 테이블이 10개뿐입니다.** note, provider, care_site, location, cost, payer_plan_period,
   drug_era, condition_era 는 없습니다. allergies, careplans, devices, imaging_studies, supplies 는 읽지 않습니다.
 - **Visit 매핑이 거칩니다.** home, virtual, snf, hospice 는 쓴 용어에 해당 Visit concept 이 없어서 0 입니다
   (latest 169행). Athena 전체를 쓰면 `config.example.toml` 의 `[visit_concept]` 에 채우면 됩니다.
