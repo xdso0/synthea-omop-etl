@@ -1,4 +1,8 @@
-"""Synthea CSV 한 덩어리(DataFrame) → CDM 행. 파일 입출력 없이 순수 함수로 둬서 테스트하기 쉽게 했다.
+"""원본 한 덩어리(DataFrame) → CDM 행. 파일 입출력 없이 순수 함수로 둬서 테스트하기 쉽게 했다.
+
+원본마다 다른 것은 어댑터(`synthea_frames`, `mimic.frames`)가 맡는다. 어댑터는 person, death,
+visit_occurrence 행과 공통 모양의 이벤트(`normalize` 의 반환 모양)를 내놓고, 그 뒤
+(`route_events`: 코드 매핑, 도메인별 분배, CDM 테이블 모양)는 원본과 상관없이 같다.
 
 이벤트 테이블의 PK(condition_occurrence_id 등)는 여기서 비워 두고, DuckDB 에 적재할 때 매긴다.
 """
@@ -24,6 +28,10 @@ SOURCES = {
 }
 SYSTEM_ALIAS = {"SNOMED-CT": "SNOMED", "http://snomed.info/sct": "SNOMED",
                 "http://loinc.org": "LOINC", "http://www.nlm.nih.gov/research/umls/rxnorm": "RxNorm"}
+
+
+def read_chunks(path, chunksize):
+    yield from pd.read_csv(path, dtype=str, keep_default_na=False, chunksize=chunksize)
 
 
 def to_ts(s):
@@ -98,7 +106,11 @@ def build_visits(encounters, person_ids, visit_ids, visit_concepts):
 
 
 def normalize(chunk, source, person_ids, visit_ids):
-    """원본 파일마다 다른 컬럼을 공통 모양으로 맞춘다."""
+    """원본 파일마다 다른 컬럼을 공통 모양으로 맞춘다.
+
+    공통 모양: source, person_id, visit_occurrence_id, start, end, vocabulary_id, code(조회용),
+    source_value(*_source_value 에 남길 값), description, value, value_num, unit, default_domain
+    """
     spec = SOURCES[source]
     # 옛 Synthea(2020년 무렵)의 procedures.csv 는 START/STOP 대신 DATE 하나만 있다
     start = to_ts(chunk[spec["start"] if spec["start"] in chunk else "DATE"])
@@ -120,7 +132,8 @@ def normalize(chunk, source, person_ids, visit_ids):
         "person_id": person_ids.get(chunk.PATIENT),
         "visit_occurrence_id": visit_ids.get(chunk.ENCOUNTER),
         "start": start, "end": end,
-        "vocabulary_id": vocab, "code": chunk.CODE, "description": chunk.DESCRIPTION,
+        "vocabulary_id": vocab, "code": chunk.CODE, "source_value": chunk.CODE,
+        "description": chunk.DESCRIPTION,
         "value": value, "value_num": pd.to_numeric(value.where(numeric), errors="coerce"),
         "unit": unit, "default_domain": default,
     })
@@ -150,7 +163,7 @@ def to_table(ev, table, units):
         start_col.replace("_date", "_datetime"): ev.start,
         f"{p}_type_concept_id": EHR,
         "visit_occurrence_id": ev.visit_occurrence_id,
-        f"{p}_source_value": ev.code,
+        f"{p}_source_value": ev.source_value,
         f"{p}_source_concept_id": ev.source_concept_id,
     })
     if table == "drug_exposure":
@@ -173,12 +186,39 @@ def to_table(ev, table, units):
 
 
 def build_events(chunk, source, vocab, person_ids, visit_ids):
-    """원본 한 덩어리 → ({테이블명: DataFrame}, 매핑 결과가 붙은 이벤트).
+    """Synthea 원본 한 덩어리 → route_events."""
+    return route_events(normalize(chunk, source, person_ids, visit_ids), vocab)
+
+
+def route_events(ev, vocab):
+    """공통 모양의 이벤트 → ({테이블명: DataFrame}, 매핑 결과가 붙은 이벤트).
 
     이벤트 쪽은 통계·미매핑 보고용이고, 환자를 못 찾았거나 시작일이 없어 버린 행은 kept=False 로 남는다.
     """
-    ev = map_codes(normalize(chunk, source, person_ids, visit_ids), vocab.lookup)
+    ev = map_codes(ev, vocab.lookup)
     ev["kept"] = ev.person_id.notna() & ev.start.notna()
     out = {DOMAIN_TABLE[d]: to_table(g, DOMAIN_TABLE[d], vocab.units)
            for d, g in ev[ev.kept].groupby("domain", sort=False)}
     return out, ev
+
+
+def synthea_frames(src, cfg, person_ids, visit_ids):
+    """Synthea 어댑터. ("person" | "death" | "visit_occurrence" | "events", DataFrame) 를 차례로 내놓는다.
+
+    순서가 중요하다: 사람 id 를 다 매긴 뒤 방문, 방문 id 를 다 매긴 뒤 이벤트.
+    """
+    n = cfg["etl"]["chunksize"]
+    for chunk in read_chunks(src / "patients.csv", n):
+        person_ids.assign(chunk.Id)
+        yield "person", build_person(chunk, person_ids)
+        yield "death", build_death(chunk, person_ids)
+    for chunk in read_chunks(src / "encounters.csv", n):
+        visit_ids.assign(chunk.Id)
+        yield "visit_occurrence", build_visits(chunk, person_ids, visit_ids, cfg["visit_concept"])
+    for source in SOURCES:
+        path = src / f"{source}.csv"
+        if not path.exists():
+            print(f"  (없음, 건너뜀) {path.name}")
+            continue
+        for chunk in read_chunks(path, n):
+            yield "events", normalize(chunk, source, person_ids, visit_ids)

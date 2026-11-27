@@ -2,16 +2,19 @@
 
 Athena 에서 받은 원본(탭 구분, 따옴표 처리 없음)과 Eunomia 같은 쉼표 CSV 를 둘 다 읽는다.
 여러 폴더를 주면 합친다(앞 폴더가 우선).
+
+파일은 DuckDB 가 스트리밍으로 읽고 걸러서 필요한 행만 pandas 로 넘긴다. Athena 전체의
+CONCEPT_RELATIONSHIP 는 수 GB 라 통째로 메모리에 올리면 안 된다. `vocabularies` 를 주면
+그 용어집의 concept 과, 거기서 'Maps to' 로 가는 대상 concept 만 남긴다.
 """
-import csv
 from dataclasses import dataclass
 from pathlib import Path
 
+import duckdb
 import pandas as pd
 
 CONCEPT_COLS = ["concept_id", "concept_name", "domain_id", "vocabulary_id",
                 "standard_concept", "concept_code", "invalid_reason"]
-REL_COLS = ["concept_id_1", "concept_id_2", "relationship_id", "invalid_reason"]
 
 
 @dataclass
@@ -28,31 +31,45 @@ def _find(folder, name):
     return None
 
 
-def read_vocab_file(path, cols, chunksize=500_000):
-    """헤더 줄에 탭이 있으면 Athena 형식으로 본다(따옴표를 글자로 취급)."""
+def _csv(path):
+    """read_csv 식. 헤더 줄에 탭이 있으면 Athena 형식으로 본다(따옴표를 글자로 취급)."""
     with open(path, encoding="utf-8") as f:
         tab = "\t" in f.readline()
-    kw = dict(sep="\t" if tab else ",", dtype=str, keep_default_na=False, chunksize=chunksize)
-    if tab:
-        kw["quoting"] = csv.QUOTE_NONE
-    for chunk in pd.read_csv(path, **kw):
-        chunk.columns = [c.lower() for c in chunk.columns]
-        yield chunk[cols]
+    opts = r", delim='\t', quote='', escape=''" if tab else ""
+    return f"read_csv('{Path(path).as_posix()}', header=true, all_varchar=true{opts})"
 
 
-def load_vocab(folders, chunksize=500_000):
-    concepts, rels = [], []
+def load_vocab(folders, vocabularies=None, memory_limit="4GB"):
+    con = duckdb.connect()
+    con.execute(f"SET memory_limit='{memory_limit}'; SET enable_progress_bar=false")
+    # 별칭을 꼭 소문자로 준다. Eunomia 파일 중에는 헤더가 대문자인 것이 있다.
+    cols = ", ".join(f"coalesce({c}, '') AS {c}" if c in ("standard_concept", "invalid_reason")
+                     else f"CAST({c} AS BIGINT) AS {c}" if c == "concept_id" else f"{c} AS {c}"
+                     for c in CONCEPT_COLS)
+    vocab_in = ", ".join(f"'{v}'" for v in vocabularies or [])
+    concepts, maps = [], []
     for folder in folders:
-        concepts += list(read_vocab_file(_find(folder, "CONCEPT.csv"), CONCEPT_COLS, chunksize))
+        concept = _csv(_find(folder, "CONCEPT.csv"))
+        where = f"WHERE vocabulary_id IN ({vocab_in})" if vocabularies else ""
+        con.execute(f"CREATE OR REPLACE TEMP TABLE c AS SELECT {cols} FROM {concept} {where}")
         rel_path = _find(folder, "CONCEPT_RELATIONSHIP.csv")
         if rel_path:
-            for chunk in read_vocab_file(rel_path, REL_COLS, chunksize):
-                rels.append(chunk[(chunk.relationship_id == "Maps to") & (chunk.invalid_reason == "")])
-    c = pd.concat(concepts, ignore_index=True)
-    c["concept_id"] = c.concept_id.astype("int64")
-    c = c.drop_duplicates("concept_id")
-    maps = (pd.concat(rels, ignore_index=True)[["concept_id_1", "concept_id_2"]].astype("int64")
-            if rels else pd.DataFrame({"concept_id_1": [], "concept_id_2": []}, dtype="int64"))
+            # 걸러 낸 concept 에서 나가는 매핑만 남긴다. 필터가 없으면 다른 폴더의 concept 을 위해 전부.
+            only = "AND CAST(concept_id_1 AS BIGINT) IN (SELECT concept_id FROM c)" if vocabularies else ""
+            con.execute(f"""CREATE OR REPLACE TEMP TABLE m AS
+                SELECT DISTINCT CAST(concept_id_1 AS BIGINT) AS concept_id_1,
+                                CAST(concept_id_2 AS BIGINT) AS concept_id_2
+                FROM {_csv(rel_path)}
+                WHERE relationship_id = 'Maps to' AND coalesce(invalid_reason, '') = '' {only}""")
+            if vocabularies:  # 매핑 대상(SNOMED, RxNorm 등)은 필터에 없어도 가져온다
+                con.execute(f"INSERT INTO c SELECT {cols} FROM {concept} WHERE CAST(concept_id AS BIGINT)"
+                            f" IN (SELECT concept_id_2 FROM m EXCEPT SELECT concept_id FROM c)")
+            maps.append(con.execute("SELECT * FROM m").df())
+        concepts.append(con.execute("SELECT * FROM c").df())
+    con.close()
+    c = pd.concat(concepts, ignore_index=True).drop_duplicates("concept_id")
+    maps = (pd.concat(maps, ignore_index=True).astype("int64") if maps
+            else pd.DataFrame({"concept_id_1": [], "concept_id_2": []}, dtype="int64"))
     return Vocab(c, build_lookup(c, maps.drop_duplicates()), unit_lookup(c))
 
 

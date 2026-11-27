@@ -1,0 +1,4 @@
+subject_id,hadm_id,starttime,stoptime,drug,ndc
+1001,5001,2150-01-10 12:00:00,2150-01-12 12:00:00,Fakedrug 10mg Tab,00000000011
+1001,5001,2150-01-11 08:00:00,,Sodium Chloride 0.9% Flush,0
+1002,5002,2161-04-01 09:00:00,2161-04-01 08:00:00,Fakedrug B,

@@ -1,6 +1,8 @@
 # 상대 경로는 이 파일이 있는 폴더 기준이다.
+source = "synthea"                    # "synthea" | "mimic_demo" (config.mimic_demo.toml 참고)
+
 [paths]
-synthea_dir = "data/synthea"          # patients.csv, encounters.csv ... 가 있는 폴더
+source_dir = "data/synthea"           # patients.csv, encounters.csv ... 가 있는 폴더
 # CONCEPT.csv / CONCEPT_RELATIONSHIP.csv 가 있는 폴더들. 앞의 것이 우선.
 # Athena 에서 받은 전체 vocabulary 가 있으면 그 폴더 하나만 적으면 된다.
 vocab_dirs = ["vocab/synthea27nj", "vocab/gibleed"]
@@ -9,11 +11,16 @@ report_dir = "reports"
 
 [etl]
 chunksize = 20000                     # 원본 CSV 를 몇 행씩 읽을지
+# Athena 전체를 쓸 때는 필요한 용어집만 남기도록 거른다. 'Maps to' 대상은 자동으로 같이 온다.
+# vocabularies = ["SNOMED", "LOINC", "RxNorm", "CVX", "UCUM", "Gender", "Race", "Ethnicity",
+#                 "Visit", "CMS Place of Service"]
 
 # Synthea ENCOUNTERCLASS → Visit concept.
 # 여기 없는 값(home, virtual, snf, hospice)은 visit_concept_id = 0 으로 두고 원래 값을 visit_source_value 에 남긴다.
 # 쓰는 vocabulary 부분집합에 Visit 표준 개념이 9201/9202/9203 셋뿐이라서 그렇다.
-# 전체 Athena vocabulary 를 쓰면 home = 581476 (Home Visit) 처럼 직접 채워 넣으면 된다.
+# 전체 Athena vocabulary 를 쓰면 아래 넷을 더 채울 수 있다(결과 표의 'Athena 전체' 열은 이렇게 돌렸다).
+# home = 581476 (Home Visit), virtual = 722455 (Telehealth),
+# snf = 8863 (Skilled Nursing Facility), hospice = 8546 (Hospice). 뒤의 둘은 CMS Place of Service 용어집.
 [visit_concept]
 inpatient = 9201
 ambulatory = 9202
