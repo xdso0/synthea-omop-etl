@@ -37,3 +37,12 @@ def test_id_map_stable_and_append_only(tmp_path):
     m2.assign(["z", "a"])
     assert m2.get(["c", "a", "b", "z"]).tolist() == [1, 2, 3, 4]
     assert m2.get(["missing"]).isna().all()
+
+
+def test_id_map_keeps_na_like_keys(tmp_path):
+    # 원본 키가 글자 그대로 "NA", "null" 이어도 다시 읽을 때 같은 번호
+    m = IdMap(tmp_path / "ids.csv")
+    m.assign(pd.Series(["NA", "null", "x"]))
+    m.save()
+    again = IdMap(tmp_path / "ids.csv")
+    assert again.get(pd.Series(["NA", "null", "x"])).tolist() == [1, 2, 3]

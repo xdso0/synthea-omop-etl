@@ -1,4 +1,4 @@
-"""Synthea UUID → CDM 정수 id. 대응표를 파일로 남겨 다시 돌려도 같은 번호가 나오게 한다."""
+"""원본 id(UUID 등) → CDM 정수 id. 대응표를 파일로 남겨 다시 돌려도 같은 번호가 나오게 한다."""
 from pathlib import Path
 
 import pandas as pd
@@ -9,7 +9,8 @@ class IdMap:
         self.path = Path(path)
         self.ids = {}
         if self.path.exists():
-            t = pd.read_csv(self.path, dtype={"source_value": str, "cdm_id": "int64"})
+            # keep_default_na=False: 원본 키 "NA", "null" 이 빈 값으로 읽혀 번호가 바뀌지 않게
+            t = pd.read_csv(self.path, dtype={"source_value": str, "cdm_id": "int64"}, keep_default_na=False)
             self.ids = dict(zip(t.source_value, t.cdm_id))
 
     def assign(self, keys):

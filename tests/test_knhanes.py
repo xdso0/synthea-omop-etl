@@ -46,3 +46,25 @@ survey = 9202
 
     res = run_qc(cfg["paths"]["output_dir"] / "cdm.duckdb", tmp_path / "qc.md")
     assert [r for r in res if r["status"] == "FAIL"] == []
+
+
+def test_same_id_in_two_years_is_one_person(tmp_path):
+    # 같은 ID 가 두 해에 나오면 사람은 하나, 방문은 해마다 하나. 출생연도는 먼저 읽은 해 기준.
+    import shutil
+    src = tmp_path / "src"
+    shutil.copytree(KN, src, ignore=shutil.ignore_patterns("vocab"))
+    (src / "HN19_all.csv").write_text(
+        "mod_d,ID,ID_fam,year,sex,age,HE_ht,DI1_dg\n20220101,Z0000101,Z00001,2019,1,44,172.0,0\n", encoding="utf-8")
+    p = tmp_path / "config.toml"
+    p.write_text(f"""source = "knhanes"
+[paths]
+source_dir = "{src.as_posix()}"
+vocab_dirs = ["{(KN / 'vocab').as_posix()}"]
+output_dir = "out"
+report_dir = "reports"
+""", encoding="utf-8")
+    cfg = load_config(p)
+    s = run(cfg)
+    assert s["rows"]["person"] == 2 and s["rows"]["visit_occurrence"] == 3
+    res = run_qc(cfg["paths"]["output_dir"] / "cdm.duckdb", tmp_path / "qc.md")
+    assert [r for r in res if r["status"] == "FAIL"] == []

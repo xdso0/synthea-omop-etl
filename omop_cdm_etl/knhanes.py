@@ -71,6 +71,7 @@ def events(df, source, person_ids, visit_ids, var, vocabulary_id, code, value_nu
 
 def frames(src, cfg, person_ids, visit_ids):
     """builders.synthea_frames 와 같은 약속으로 (종류, DataFrame) 을 내놓는다. 연도 파일 하나씩."""
+    seen = set()  # 앞 연도 파일에서 이미 넣은 사람
     for path in files(src):
         head = pd.read_csv(path, nrows=0, encoding="utf-8").columns
         cols = [c for c in BASE + list(EXAM) + list(DIAGNOSIS) if c in head]
@@ -79,12 +80,15 @@ def frames(src, cfg, person_ids, visit_ids):
         person_ids.assign(df.ID)
         visit_ids.assign(df.ID + "|" + df.year)  # 조사 참여 한 번 = 방문 하나
         day = pd.to_datetime(df.year + "-07-01")
+        # 같은 ID 가 여러 해에 나오면 사람은 처음 읽은 해의 값으로 한 번만 넣는다
+        new = df[~df.ID.isin(seen)].drop_duplicates("ID")
+        seen.update(new.ID)
         yield "person", conform(pd.DataFrame({
-            "person_id": person_ids.get(df.ID),
-            "gender_concept_id": df.sex.map(GENDER).fillna(0),
-            "year_of_birth": pd.to_numeric(df.year) - pd.to_numeric(df.age),
+            "person_id": person_ids.get(new.ID),
+            "gender_concept_id": new.sex.map(GENDER).fillna(0),
+            "year_of_birth": pd.to_numeric(new.year) - pd.to_numeric(new.age),
             "race_concept_id": 0, "ethnicity_concept_id": 0,
-            "person_source_value": df.ID, "gender_source_value": df.sex,
+            "person_source_value": new.ID, "gender_source_value": new.sex,
             "gender_source_concept_id": 0, "race_source_concept_id": 0, "ethnicity_source_concept_id": 0,
         }), "person")
         yield "visit_occurrence", conform(pd.DataFrame({

@@ -46,21 +46,27 @@ def at(base, offset):
     return base + pd.to_timedelta(pd.to_numeric(offset, errors="coerce"), unit="min")
 
 
-def split_icd(s):
-    """'401.9, I10' → ('I10', 'ICD10CM'). eICU 는 ICD9 와 ICD10 을 쉼표로 같이 적는다.
+ICD9_SHAPE = re.compile(r"\d.*|E\d{3}(\.\d)?|V\d{2}(\.\d{1,2})?")
 
-    둘 다 있으면 최신판인 ICD10CM 하나만 쓴다(같은 진단이 두 행이 되지 않게). 짝이면 순서(ICD9 먼저)를 믿는다.
-    하나뿐이면 모양으로 가른다: 숫자로 시작, E+숫자 3개(E849.7), V+숫자 2개(V45.81)는 ICD9CM, 나머지는 ICD10CM.
+
+def split_icd(s):
+    """'401.9, I10' → [('I10', 'ICD10CM')]. eICU 는 ICD9 와 ICD10 을 쉼표로 같이 적는다.
+
+    모양으로 가른다: 숫자로 시작, E+숫자 3개(E849.7), V+숫자 2개(V45.81)는 ICD9CM, 나머지는 ICD10CM.
+    - ICD9 한 개와 ICD10 한 개(같은 코드 반복은 하나로 본다)면 최신판인 ICD10 하나.
+    - 그보다 많으면 원본 코딩인 ICD9 를 모두. ICD10 쪽은 ICD9 하나에 대한 후보 목록인 경우가 있어서다
+      ('276.1, E87.0, E87.1' 저나트륨혈증에 고나트륨혈증 E87.0 이 같이 적혀 있다).
+    - ICD9 가 없으면 ICD10 을 모두.
     잘못 가르면 용어 조회에서 빠져 미매핑으로 드러난다.
     """
-    codes = [c.strip() for c in s.split(",") if c.strip()]
-    if not codes:
-        return None, None
-    if len(codes) >= 2:
-        return codes[1], "ICD10CM"
-    c = codes[0]
-    icd9 = c[0].isdigit() or re.fullmatch(r"E\d{3}(\.\d)?|V\d{2}(\.\d{1,2})?", c)
-    return c, "ICD9CM" if icd9 else "ICD10CM"
+    codes = list(dict.fromkeys(c.strip() for c in s.split(",") if c.strip()))
+    icd9 = [c for c in codes if ICD9_SHAPE.fullmatch(c)]
+    icd10 = [c for c in codes if c not in icd9]
+    if len(icd9) == 1 and len(icd10) == 1:
+        return [(icd10[0], "ICD10CM")]
+    if icd9:
+        return [(c, "ICD9CM") for c in icd9]
+    return [(c, "ICD10CM") for c in icd10]
 
 
 def events(c, source, person, visit, start, end, vocabulary_id, code, source_value, description, domain,
@@ -136,9 +142,12 @@ def frames(src, cfg, person_ids, visit_ids):
         return u.map(p_of), u.map(v_of), u.map(t_of)
 
     def diagnosis(c):
+        # 원본 한 행에서 코드가 여럿 나오면 행을 늘린다. 코드가 없으면 (None, None) 한 행.
+        pairs = c.icd9code.map(lambda s: split_icd(s) or [(None, None)]).explode()
+        c = c.loc[pairs.index].reset_index(drop=True)
+        code = pd.Series([x[0] for x in pairs], dtype="object")
+        voc = pd.Series([x[1] for x in pairs], dtype="object")
         p, v, t = ctx(c)
-        code, voc = zip(*[split_icd(s) for s in c.icd9code]) if len(c) else ((), ())
-        code, voc = pd.Series(code, index=c.index), pd.Series(voc, index=c.index)
         # ICD 코드가 없는 진단은 진단 문자열만 있다 → 코드 없이 concept 0
         return events(c, "diagnosis", p, v, at(t, c.diagnosisoffset), None,
                       voc.fillna("eICU diagnosis"), code, code.fillna(c.diagnosisstring),

@@ -3,4 +3,5 @@ diagnosisid,patientunitstayid,diagnosisoffset,diagnosisstring,icd9code
 2,12,10,injury|fall,E849.7
 3,21,60,cardiovascular|chest pain,413.9
 4,21,120,general|unknown,
+6,21,200,cardiovascular|sepsis,"038.9, 584.9, R65.20, N17"
 5,31,0,cardiovascular|hypertension,I10

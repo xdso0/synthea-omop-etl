@@ -11,7 +11,8 @@ report_dir = "reports"
 
 [etl]
 chunksize = 20000                     # 원본 CSV 를 몇 행씩 읽을지
-# Athena 전체를 쓸 때는 필요한 용어집만 남기도록 거른다. 'Maps to' 대상은 자동으로 같이 온다.
+# Athena 전체를 쓸 때는 아래 줄을 켜서 필요한 용어집만 읽는다. 'Maps to' 대상은 자동으로 같이 온다.
+# 켜도 결과는 같고 시간만 준다(latest 기준 5분 8초 → 51초).
 # vocabularies = ["SNOMED", "LOINC", "RxNorm", "CVX", "UCUM", "Gender", "Race", "Ethnicity",
 #                 "Visit", "CMS Place of Service"]
 
