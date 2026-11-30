@@ -12,8 +12,8 @@
 | 원본 | 설정 | 들어가는 테이블 | 받는 곳 |
 |---|---|---|---|
 | Synthea 합성 환자 CSV | `config.example.toml` | person, death, visit, condition, drug, procedure, device, measurement, observation | [synthea.mitre.org/downloads](https://synthea.mitre.org/downloads) (Apache-2.0) |
-| MIMIC-IV Clinical Database Demo v2.2 (hosp) | `config.mimic_demo.toml` | person, death, visit, condition(ICD9/10), procedure(ICD9Proc/10PCS), drug(NDC), measurement | [physionet.org/content/mimic-iv-demo](https://physionet.org/content/mimic-iv-demo/) (ODbL, 로그인 없음) |
-| eICU Collaborative Research Database Demo v2.0.1 | `config.eicu_demo.toml` | person, death, visit, condition(ICD9/10), drug, measurement | [physionet.org/content/eicu-crd-demo](https://physionet.org/content/eicu-crd-demo/) (ODbL, 로그인 없음) |
+| MIMIC-IV Clinical Database Demo v2.2 (hosp) | `config.mimic_demo.toml` | person, death, visit, condition(ICD9/10), procedure(ICD9Proc/10PCS), drug(NDC), device, measurement, observation | [physionet.org/content/mimic-iv-demo](https://physionet.org/content/mimic-iv-demo/) (ODbL, 로그인 없음) |
+| eICU Collaborative Research Database Demo v2.0.1 | `config.eicu_demo.toml` | person, death, visit, condition(ICD9/10), drug, measurement, observation | [physionet.org/content/eicu-crd-demo](https://physionet.org/content/eicu-crd-demo/) (ODbL, 로그인 없음) |
 | 국민건강영양조사 원시자료 | `config.knhanes.toml` | person, visit, measurement(검진 15개 → LOINC), condition(의사진단 6개 → SNOMED) | [knhanes.kdca.go.kr](https://knhanes.kdca.go.kr) (이용 신청, 서약서 제출, 재배포 금지) |
 
 원본마다 어댑터(`omop_cdm_etl/mimic.py` 등)가 공통 모양의 이벤트를 만들고, 그 뒤 용어 매핑, 도메인별 분배,
@@ -46,12 +46,14 @@ Python 3.11 이상. 설정 파일의 경로는 PC 마다 다르니 `config.*.loc
 
 [Athena](https://athena.ohdsi.org) 에서 받은 폴더를 `vocab_dirs` 에 적는다. 아래 결과는 2026-08-29 배포판(v5.0 29-AUG-26)으로
 돌렸다. 이 판의 주요 용어 버전은 ICD10CM FY2027, ICD9CM v32, SNOMED CT 2026-02-01 International / 2026-03-01 US,
-LOINC 2.82, RxNorm 20260601 이다. `VOCABULARY.csv` 가 있으면 이 버전들을 `run_summary.json` 과 `cdm_source.vocabulary_version`
-에 적는다. Athena 약관상 용어 파일은 재배포할 수 없다.
+LOINC 2.82, RxNorm 20260601 이다. `VOCABULARY.csv` 가 있으면 용어집별 버전은 `run_summary.json` 의 `vocab_versions` 에,
+배포판 이름(v5.0 29-AUG-26)은 `cdm_source.vocabulary_version` 에 적는다. Athena 약관상 용어 파일은 재배포할 수 없다.
 
 Athena 계정 없이 돌려 보려면 OHDSI 가 테스트용으로 공개한 [EunomiaDatasets](https://github.com/OHDSI/EunomiaDatasets)
-(Apache-2.0)의 용어 부분집합을 쓸 수 있다. Synthea 만 쓸 만하고, 매핑률은 진단·시술이 60% 안팎으로 떨어진다.
-`config.example.toml` 이 이 설정이다.
+(Apache-2.0)의 용어 부분집합을 쓸 수 있다. Synthea 만 쓸 만하다. 진단·시술 매핑률이
+latest 샘플은 60% 안팎, apr2020 샘플은 96% 정도다. `config.example.toml` 이 이 설정이다.
+Synthea 를 Athena 로 돌리려면 이 파일의 `vocab_dirs` 를 Athena 폴더로 바꾸고 `vocabularies` 줄의 주석을 푼다.
+아래 Synthea 결과는 그렇게 돌린 것이다.
 
 ## 결과
 
@@ -69,7 +71,7 @@ CDM v5.5.0, Athena v5.0 29-AUG-26. Windows 10, 12 스레드 CPU 에서 한 번�
 | observation | 32,805 | 13,990 | 744 | 17 |
 | death | 12 | 171 | 31 | 180 |
 | **QC 판정 95개** | 93 PASS / 2 FAIL | 90 PASS / 5 FAIL | 94 PASS / 1 FAIL | 92 PASS / 3 FAIL |
-| 실행 시간 | 51초 | 1분 20초 | 32초 | 31초 |
+| 실행 시간 | 51초 | 1분 20초 | 32초 | 14초 |
 
 네 설정 모두 필요한 용어집만 골라 읽는다(`vocabularies`). 거른 용어집에서 'Maps to' 로 가는 대상은 같이 읽는다.
 Synthea 를 Athena 전체(concept 1,016만 개)로 돌리면 결과는 한 행도 다르지 않고 시간만 6~7배 걸린다(latest 5분 8초, apr2020 9분 20초).
@@ -81,14 +83,15 @@ Synthea 를 Athena 전체(concept 1,016만 개)로 돌리면 결과는 한 행�
 | 원본 파일 | 매핑률 | 미매핑 코드 / 전체 코드 |
 |---|---:|---:|
 | Synthea latest: conditions, procedures, medications, immunizations, observations | 99.6%, 99.5%, 100%, 100%, 99.8% | 3/188, 2/259, 0/139, 0/21, 4/211 |
-| Synthea apr2020: 같은 순서 | 98.5%, 99.1%, 100%, 100%, 100% | 2/129, 2/137, 0/131, 0/18, 8/121 |
+| Synthea apr2020: 같은 순서 | 98.5%, 99.1%, 100%, 100%, 99.97% | 2/129, 2/137, 0/131, 0/18, 8/121 |
 | MIMIC: diagnoses_icd, procedures_icd, prescriptions, labevents | 99.1%, 99.9%, 83.3%, 0% | 13/1,474, 1/352, 63/1,291, 498/498 |
 | eICU: diagnosis, medication, lab | 85.6%, 0%, 0% | 231/704, 2,403/2,403, 147/147 |
 | 국민건강영양조사: 검진, 의사진단 | 100%, 100% | 0/15, 0/6 |
 
 0% 인 곳은 원본에 표준 코드가 없어서다. MIMIC 검사(itemid), eICU 검사 이름과 약(HICL 번호)은 Athena 에 없다.
 행은 버리지 않고 concept 0 으로 남기고, 원래 값을 `*_source_value` 에 둔다. 이름 → LOINC 매핑표를 만들면 채울 수 있는데
-아직 하지 않았다. eICU 진단의 미매핑은 대부분 ICD 코드 없이 진단 문자열만 있는 행이다.
+아직 하지 않았다. eICU 진단의 미매핑은 대부분 ICD 코드 없이 진단 문자열만 있는 행이다. ICD9 시술 코드 `31.1`(임시 기관절개)이 진단 칸에 적힌
+행도 있는데, 진단 코드로 찾아서 미매핑이 된다.
 
 국민건강영양조사는 변수 21개에 코드를 직접 붙였다(`knhanes.py` 의 `EXAM`, `DIAGNOSIS`). 고른 LOINC 와 SNOMED 코드는
 모두 이 Athena 판에서 유효한 표준 concept 인지 확인했다.
@@ -105,8 +108,9 @@ Synthea 를 Athena 전체(concept 1,016만 개)로 돌리면 결과는 한 행�
 - **MIMIC after_death.** 사망일 다음 날 시작한 처방 2행.
 - **eICU after_death** (3개 테이블, 3,814행, 35명). 원인이 둘이다.
   3,745행은 자기 입원 기간 안의 기록인데, 같은 해 입원이 여럿인 사람의 입원을 모두 '퇴원 연도 1월 1일'에 놓아서(아래 설계 결정)
-  다른 입원의 사망보다 뒤에 놓였다. 나머지 69행은 원본 offset 자체가 사망한 입원의 퇴원 시각보다 뒤다(진단 28행 200~1,130분,
-  약 41행 45분~12일). 원본에 그렇게 적혀 있어서 그대로 뒀다.
+  다른 입원의 사망보다 뒤에 놓였다. 나머지 69행은 원본 offset 이 자기 입원의 퇴원 시각보다 뒤다. 그중 65행(진단 28행 200~1,130분,
+  약 37행 88분~12일)은 사망한 입원의 퇴원 뒤이고, 약 4행은 사망하지 않은 다른 입원의 퇴원 45~385분 뒤인데 1월 1일 배치 때문에
+  사망보다 뒤에 놓였다. 원본에 그렇게 적혀 있어서 그대로 뒀다.
 
 ### 고친 것
 
@@ -160,8 +164,9 @@ v5.4 용 도구가 늘어난 컬럼을 어떻게 다루는지는 확인하지 �
 실제와 다르다. 국민건강영양조사 원시자료는 조사 날짜가 없어서(제한공개 자료) 모든 기록을 조사연도 7월 1일로 둔다.
 
 **eICU 진단은 ICD9 한 개와 ICD10 한 개가 짝일 때만 ICD10 을 쓴다.** 원본이 `401.9, I10` 처럼 두 판을 같이 적는다.
-둘 다 넣으면 같은 진단이 두 행이 되므로 최신판인 ICD10 하나만 쓴다. 코드가 그보다 많으면(데모 528행) 원본 코딩인 ICD9 를
+둘 다 넣으면 같은 진단이 두 행이 되므로 최신판인 ICD10 하나만 쓴다. 코드가 그보다 많으면(같은 코드 반복을 빼고 데모 495행) 원본 코딩인 ICD9 를
 모두 쓴다. ICD10 쪽이 후보 목록일 때가 있어서다. 저나트륨혈증 `276.1, E87.0, E87.1` 에는 고나트륨혈증 E87.0 이 같이 적혀 있다.
+대신 ICD10 에만 있는 세부가 빠진다. `038.9, 518.81, R65.20, J96.0` 에서 중증 패혈증(R65.20)은 남지 않는다.
 ICD9 인지는 모양으로 가른다(숫자로 시작, E+숫자 3개, V+숫자 2개). ICD10 교통사고 코드(V43.52 등)는 ICD9 로 잘못 갈라질 수 있고,
 그러면 매핑이 안 돼 미매핑으로 드러난다.
 
