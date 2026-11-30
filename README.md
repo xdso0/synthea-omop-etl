@@ -1,4 +1,4 @@
-# synthea-omop-etl
+# omop-etl
 
 ![tests](https://github.com/xdso0/synthea-omop-etl/actions/workflows/tests.yml/badge.svg)
 
