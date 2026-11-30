@@ -3,8 +3,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from synthea_omop.ids import IdMap
-from synthea_omop.vocab import load_vocab
+from omop_cdm_etl.ids import IdMap
+from omop_cdm_etl.vocab import load_vocab
 
 FIX = Path(__file__).parent / "fixtures"
 

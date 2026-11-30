@@ -1,7 +1,7 @@
 import pandas as pd
 
-from synthea_omop.builders import (build_death, build_events, build_person, build_visits)
-from synthea_omop.schema import TABLES
+from omop_cdm_etl.builders import (build_death, build_events, build_person, build_visits)
+from omop_cdm_etl.schema import TABLES
 from conftest import read
 
 VISITS = {"ambulatory": 9202, "inpatient": 9201}
@@ -113,3 +113,18 @@ def test_rows_without_known_person_are_dropped_not_lost(vocab, ids):
     out, ev = build_events(chunk, "conditions", vocab, *ids)
     assert (~ev.kept).sum() == 1  # 보고서에 dropped 로 잡힌다
     assert len(out["condition_occurrence"]) + len(out["observation"]) == 4
+
+
+def test_extra_mapping_outside_our_tables_is_dropped():
+    # 백혈병 ICD 코드처럼 Condition 과 Episode(관해·진행) 둘로 매핑되면 Condition 하나만 남긴다.
+    # Episode 하나뿐이면 버리지 않고 기본 테이블에 둔다(QC 가 도메인 불일치로 드러낸다).
+    from omop_cdm_etl.builders import map_codes
+    lookup = pd.DataFrame({"vocabulary_id": ["ICD10CM", "ICD10CM", "ICD10CM"],
+                           "concept_code": ["C91.11", "C91.11", "Z99.9"],
+                           "source_concept_id": [1, 1, 2], "concept_id": [10, 20, 30],
+                           "domain_id": ["Condition", "Episode", "Episode"]})
+    ev = pd.DataFrame({"vocabulary_id": "ICD10CM", "code": ["C91.11", "Z99.9", "X"],
+                       "default_domain": "Condition"})
+    out = map_codes(ev, lookup)
+    assert out[["code", "concept_id", "domain"]].values.tolist() == [
+        ["C91.11", 10, "Condition"], ["Z99.9", 30, "Condition"], ["X", 0, "Condition"]]

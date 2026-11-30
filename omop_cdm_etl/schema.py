@@ -1,8 +1,15 @@
-"""OMOP CDM v5.3 테이블 정의 (이 프로젝트가 만드는 테이블만).
+"""OMOP CDM v5.5.0 테이블 정의 (이 프로젝트가 만드는 테이블만).
 
-OHDSI CommonDataModel v5.3 DDL 을 보고 옮겨 적었다. 컬럼 순서와 NULL 여부를 그대로 따른다.
-형식: (컬럼명, 타입, NOT NULL 여부)
+OHDSI CommonDataModel v5.5.0 의 inst/csv/OMOP_CDMv5.5_Field_Level.csv 에서 옮겼다.
+컬럼 순서, 타입, 필수 여부를 그대로 따른다. 형식: (컬럼명, 타입, NOT NULL 여부)
+
+v5.4.3 과 비교하면 이 테이블들에서는 선택 컬럼 5개만 늘었다
+(cdm_source.cdm_release_identifier, measurement.value_as_source_concept_id,
+ observation.unit_source_concept_id, observation.value_as_date, observation.value_as_source_concept_id).
 """
+
+CDM_VERSION = "v5.5.0"
+CDM_VERSION_CONCEPT_ID = 902984  # OMOP CDM Version 5.5.0
 
 TABLES = {
     "person": [
@@ -45,10 +52,10 @@ TABLES = {
         ("care_site_id", "INTEGER", False),
         ("visit_source_value", "VARCHAR(50)", False),
         ("visit_source_concept_id", "INTEGER", False),
-        ("admitting_source_concept_id", "INTEGER", False),
-        ("admitting_source_value", "VARCHAR(50)", False),
-        ("discharge_to_concept_id", "INTEGER", False),
-        ("discharge_to_source_value", "VARCHAR(50)", False),
+        ("admitted_from_concept_id", "INTEGER", False),
+        ("admitted_from_source_value", "VARCHAR(50)", False),
+        ("discharged_to_concept_id", "INTEGER", False),
+        ("discharged_to_source_value", "VARCHAR(50)", False),
         ("preceding_visit_occurrence_id", "INTEGER", False),
     ],
     "condition_occurrence": [
@@ -83,7 +90,7 @@ TABLES = {
         ("refills", "INTEGER", False),
         ("quantity", "NUMERIC", False),
         ("days_supply", "INTEGER", False),
-        ("sig", "TEXT", False),
+        ("sig", "VARCHAR", False),
         ("route_concept_id", "INTEGER", False),
         ("lot_number", "VARCHAR(50)", False),
         ("provider_id", "INTEGER", False),
@@ -100,6 +107,8 @@ TABLES = {
         ("procedure_concept_id", "INTEGER", True),
         ("procedure_date", "DATE", True),
         ("procedure_datetime", "TIMESTAMP", False),
+        ("procedure_end_date", "DATE", False),
+        ("procedure_end_datetime", "TIMESTAMP", False),
         ("procedure_type_concept_id", "INTEGER", True),
         ("modifier_concept_id", "INTEGER", False),
         ("quantity", "INTEGER", False),
@@ -109,6 +118,27 @@ TABLES = {
         ("procedure_source_value", "VARCHAR(50)", False),
         ("procedure_source_concept_id", "INTEGER", False),
         ("modifier_source_value", "VARCHAR(50)", False),
+    ],
+    "device_exposure": [
+        ("device_exposure_id", "INTEGER", True),
+        ("person_id", "INTEGER", True),
+        ("device_concept_id", "INTEGER", True),
+        ("device_exposure_start_date", "DATE", True),
+        ("device_exposure_start_datetime", "TIMESTAMP", False),
+        ("device_exposure_end_date", "DATE", False),
+        ("device_exposure_end_datetime", "TIMESTAMP", False),
+        ("device_type_concept_id", "INTEGER", True),
+        ("unique_device_id", "VARCHAR(255)", False),
+        ("production_id", "VARCHAR(255)", False),
+        ("quantity", "INTEGER", False),
+        ("provider_id", "INTEGER", False),
+        ("visit_occurrence_id", "INTEGER", False),
+        ("visit_detail_id", "INTEGER", False),
+        ("device_source_value", "VARCHAR(50)", False),
+        ("device_source_concept_id", "INTEGER", False),
+        ("unit_concept_id", "INTEGER", False),
+        ("unit_source_value", "VARCHAR(50)", False),
+        ("unit_source_concept_id", "INTEGER", False),
     ],
     "measurement": [
         ("measurement_id", "INTEGER", True),
@@ -130,7 +160,11 @@ TABLES = {
         ("measurement_source_value", "VARCHAR(50)", False),
         ("measurement_source_concept_id", "INTEGER", False),
         ("unit_source_value", "VARCHAR(50)", False),
+        ("unit_source_concept_id", "INTEGER", False),
         ("value_source_value", "VARCHAR(50)", False),
+        ("value_as_source_concept_id", "INTEGER", False),
+        ("measurement_event_id", "INTEGER", False),
+        ("meas_event_field_concept_id", "INTEGER", False),
     ],
     "observation": [
         ("observation_id", "INTEGER", True),
@@ -142,6 +176,7 @@ TABLES = {
         ("value_as_number", "NUMERIC", False),
         ("value_as_string", "VARCHAR(60)", False),
         ("value_as_concept_id", "INTEGER", False),
+        ("value_as_date", "DATE", False),
         ("qualifier_concept_id", "INTEGER", False),
         ("unit_concept_id", "INTEGER", False),
         ("provider_id", "INTEGER", False),
@@ -150,44 +185,44 @@ TABLES = {
         ("observation_source_value", "VARCHAR(50)", False),
         ("observation_source_concept_id", "INTEGER", False),
         ("unit_source_value", "VARCHAR(50)", False),
+        ("unit_source_concept_id", "INTEGER", False),
         ("qualifier_source_value", "VARCHAR(50)", False),
-    ],
-    "device_exposure": [
-        ("device_exposure_id", "INTEGER", True),
-        ("person_id", "INTEGER", True),
-        ("device_concept_id", "INTEGER", True),
-        ("device_exposure_start_date", "DATE", True),
-        ("device_exposure_start_datetime", "TIMESTAMP", False),
-        ("device_exposure_end_date", "DATE", False),
-        ("device_exposure_end_datetime", "TIMESTAMP", False),
-        ("device_type_concept_id", "INTEGER", True),
-        ("unique_device_id", "VARCHAR(50)", False),
-        ("quantity", "INTEGER", False),
-        ("provider_id", "INTEGER", False),
-        ("visit_occurrence_id", "INTEGER", False),
-        ("visit_detail_id", "INTEGER", False),
-        ("device_source_value", "VARCHAR(50)", False),
-        ("device_source_concept_id", "INTEGER", False),
+        ("value_source_value", "VARCHAR(50)", False),
+        ("value_as_source_concept_id", "INTEGER", False),
+        ("observation_event_id", "INTEGER", False),
+        ("obs_event_field_concept_id", "INTEGER", False),
     ],
     "death": [
         ("person_id", "INTEGER", True),
         ("death_date", "DATE", True),
         ("death_datetime", "TIMESTAMP", False),
-        ("death_type_concept_id", "INTEGER", True),
+        ("death_type_concept_id", "INTEGER", False),
         ("cause_concept_id", "INTEGER", False),
         ("cause_source_value", "VARCHAR(50)", False),
         ("cause_source_concept_id", "INTEGER", False),
     ],
+    "cdm_source": [
+        ("cdm_source_name", "VARCHAR(255)", True),
+        ("cdm_source_abbreviation", "VARCHAR(25)", True),
+        ("cdm_holder", "VARCHAR(255)", True),
+        ("source_description", "VARCHAR", False),
+        ("source_documentation_reference", "VARCHAR(255)", False),
+        ("cdm_etl_reference", "VARCHAR(255)", False),
+        ("source_release_date", "DATE", True),
+        ("cdm_release_identifier", "VARCHAR(255)", False),
+        ("cdm_release_date", "DATE", True),
+        ("cdm_version", "VARCHAR(10)", False),
+        ("cdm_version_concept_id", "INTEGER", True),
+        ("vocabulary_version", "VARCHAR(20)", True),
+    ],
 }
-
-# death 는 DDL 상 PK 가 없지만 사람당 한 행이어야 하므로 person_id 를 키로 본다.
 PRIMARY_KEY = {t: cols[0][0] for t, cols in TABLES.items()}
 
 # 이벤트 테이블: (접두어, 시작일, 종료일). 접두어로 {p}_concept_id 등 컬럼 이름이 정해진다.
 EVENT_TABLES = {
     "condition_occurrence": ("condition", "condition_start_date", "condition_end_date"),
     "drug_exposure": ("drug", "drug_exposure_start_date", "drug_exposure_end_date"),
-    "procedure_occurrence": ("procedure", "procedure_date", None),
+    "procedure_occurrence": ("procedure", "procedure_date", "procedure_end_date"),
     "measurement": ("measurement", "measurement_date", None),
     "observation": ("observation", "observation_date", None),
     "device_exposure": ("device", "device_exposure_start_date", "device_exposure_end_date"),

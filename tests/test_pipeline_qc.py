@@ -1,9 +1,9 @@
 import duckdb
 import pandas as pd
 
-from synthea_omop.etl import load_config, run
-from synthea_omop.qc import run_qc
-from synthea_omop.schema import TABLES, ddl
+from omop_cdm_etl.etl import load_config, run
+from omop_cdm_etl.qc import run_qc
+from omop_cdm_etl.schema import TABLES, ddl
 
 
 def snapshot(db):
@@ -20,7 +20,18 @@ def test_end_to_end_and_qc(config):
     assert summary["rows"] == {
         "person": 2, "observation_period": 2, "visit_occurrence": 4,
         "condition_occurrence": 4, "drug_exposure": 3, "procedure_occurrence": 1, "device_exposure": 1,
-        "measurement": 2, "observation": 3, "death": 1}
+        "measurement": 2, "observation": 3, "death": 1, "cdm_source": 1}
+    assert summary["cdm_version"] == "v5.5.0"
+
+    src = pd.read_parquet(out / "parquet" / "cdm_source.parquet")
+    assert src[["cdm_version", "cdm_version_concept_id", "cdm_source_abbreviation"]].values.tolist() == [
+        ["v5.5.0", 902984, "Synthea"]]
+    assert src.vocabulary_version[0] == "unknown"  # fixture 용어에는 VOCABULARY.csv 가 없다
+
+    # v5.4 부터 생긴 procedure_end_date 를 원본 STOP 으로 채운다
+    proc = pd.read_parquet(out / "parquet" / "procedure_occurrence.parquet")
+    assert proc.procedure_end_date.notna().all()
+    assert "admitted_from_source_value" in pd.read_parquet(out / "parquet" / "visit_occurrence.parquet")
     assert (out / "parquet" / "measurement.parquet").exists()
     assert not (out / "staging").exists()
 

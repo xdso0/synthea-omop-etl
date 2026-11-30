@@ -1,0 +1,6 @@
+diagnosisid,patientunitstayid,diagnosisoffset,diagnosisstring,icd9code
+1,11,30,cardiovascular|hypertension,"401.9, I10"
+2,12,10,injury|fall,E849.7
+3,21,60,cardiovascular|chest pain,413.9
+4,21,120,general|unknown,
+5,31,0,cardiovascular|hypertension,I10

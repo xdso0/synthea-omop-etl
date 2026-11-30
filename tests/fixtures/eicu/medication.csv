@@ -1,0 +1,4 @@
+medicationid,patientunitstayid,drugstartoffset,drugstopoffset,drugordercancelled,drugname,drughiclseqno
+1,11,0,120,No,FAKE DRUG A 81 MG TAB,1820
+2,11,0,10,Yes,FAKE DRUG B,1234
+3,21,-30,60,No,,555

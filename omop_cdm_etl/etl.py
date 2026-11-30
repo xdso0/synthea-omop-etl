@@ -1,4 +1,4 @@
-"""전체 흐름: Synthea CSV (청크) → staging parquet → DuckDB(CDM v5.3) → 최종 parquet + 보고서."""
+"""전체 흐름: 원본 어댑터(청크) → staging parquet → DuckDB(OMOP CDM v5.5) → 최종 parquet + 보고서."""
 import json
 import shutil
 import time
@@ -8,10 +8,40 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from .builders import EHR, SOURCES, build_death, build_events, build_person, build_visits
+from . import eicu, knhanes, mimic
+from .builders import EHR, route_events, synthea_frames
 from .ids import IdMap
-from .schema import EVENT_TABLES, PRIMARY_KEY, TABLES, ddl
+from .schema import CDM_VERSION, CDM_VERSION_CONCEPT_ID, EVENT_TABLES, PRIMARY_KEY, TABLES, ddl
 from .vocab import load_vocab
+
+# config 의 source 값 → 어댑터. 어댑터는 (테이블명 | "events", DataFrame) 을 차례로 내놓는다.
+ADAPTERS = {"synthea": synthea_frames, "mimic_demo": mimic.frames, "eicu_demo": eicu.frames,
+            "knhanes": knhanes.frames}
+# cdm_source 기본값 (이름, 약칭). 설정의 [cdm_source] 로 바꿀 수 있다.
+SOURCE_NAMES = {"synthea": ("Synthea synthetic patients", "Synthea"),
+                "mimic_demo": ("MIMIC-IV Clinical Database Demo", "MIMIC-IV Demo"),
+                "eicu_demo": ("eICU Collaborative Research Database Demo", "eICU Demo"),
+                "knhanes": ("Korea National Health and Nutrition Examination Survey", "KNHANES")}
+
+
+def cdm_source_row(cfg, vocab):
+    """cdm_source 한 행. 원본 공개일은 설정에 없으면 원본 폴더에서 가장 최근에 바뀐 파일의 날짜로 둔다."""
+    c = cfg.get("cdm_source", {})
+    name, abbr = SOURCE_NAMES[cfg["source"]]
+    src = cfg["paths"]["source_dir"]
+    newest = max((p.stat().st_mtime for p in Path(src).rglob("*") if p.is_file()), default=time.time())
+    return pd.DataFrame([{
+        "cdm_source_name": c.get("name", name),
+        "cdm_source_abbreviation": c.get("abbreviation", abbr),
+        "cdm_holder": c.get("holder", "omop-cdm-etl"),
+        "source_release_date": pd.Timestamp(c.get("source_release_date",
+                                                  pd.Timestamp(newest, unit="s").date())),
+        "cdm_release_date": pd.Timestamp.today().normalize(),
+        "cdm_version": CDM_VERSION,
+        "cdm_version_concept_id": CDM_VERSION_CONCEPT_ID,
+        # 'None' 행이 Athena 배포판 전체의 버전이다(예: v5.0 29-AUG-26). 부분집합 용어에는 없을 수 있다.
+        "vocabulary_version": vocab.versions.get("None", "unknown")[:20],
+    }])
 
 
 def load_config(path):
@@ -19,16 +49,16 @@ def load_config(path):
     path = Path(path).resolve()
     cfg = tomllib.loads(path.read_text(encoding="utf-8"))
     p = cfg["paths"]
-    for k in ("synthea_dir", "output_dir", "report_dir"):
+    p["source_dir"] = p.get("source_dir", p.get("synthea_dir"))  # synthea_dir 는 예전 이름
+    for k in ("source_dir", "output_dir", "report_dir"):
         p[k] = path.parent / p[k]
     p["vocab_dirs"] = [path.parent / d for d in p["vocab_dirs"]]
+    cfg.setdefault("source", "synthea")
+    if cfg["source"] not in ADAPTERS:
+        raise ValueError(f"source 는 {list(ADAPTERS)} 중 하나: {cfg['source']!r}")
     cfg.setdefault("etl", {}).setdefault("chunksize", 100_000)
     cfg.setdefault("visit_concept", {})
     return cfg
-
-
-def read_chunks(path, chunksize):
-    yield from pd.read_csv(path, dtype=str, keep_default_na=False, chunksize=chunksize)
 
 
 class Stager:
@@ -50,42 +80,32 @@ class Stager:
 def run(cfg):
     t0 = time.perf_counter()
     paths, chunksize = cfg["paths"], cfg["etl"]["chunksize"]
-    src, out, rep = paths["synthea_dir"], paths["output_dir"], paths["report_dir"]
+    src, out, rep = paths["source_dir"], paths["output_dir"], paths["report_dir"]
     out.mkdir(parents=True, exist_ok=True)
     rep.mkdir(parents=True, exist_ok=True)
 
-    vocab = load_vocab(paths["vocab_dirs"])
+    vocab = load_vocab(paths["vocab_dirs"], cfg["etl"].get("vocabularies"))
     person_ids = IdMap(out / "id_maps" / "person.csv")
     visit_ids = IdMap(out / "id_maps" / "visit_occurrence.csv")
     stage = Stager(out / "staging")
 
-    for chunk in read_chunks(src / "patients.csv", chunksize):
-        person_ids.assign(chunk.Id)
-        stage.write("person", build_person(chunk, person_ids))
-        stage.write("death", build_death(chunk, person_ids))
-    for chunk in read_chunks(src / "encounters.csv", chunksize):
-        visit_ids.assign(chunk.Id)
-        stage.write("visit_occurrence",
-                    build_visits(chunk, person_ids, visit_ids, cfg["visit_concept"]))
-
     evs = []
-    for source in SOURCES:
-        path = src / f"{source}.csv"
-        if not path.exists():
-            print(f"  (없음, 건너뜀) {path.name}")
+    for kind, df in ADAPTERS[cfg["source"]](src, cfg, person_ids, visit_ids):
+        if kind != "events":
+            stage.write(kind, df)
             continue
-        for chunk in read_chunks(path, chunksize):
-            tables, ev = build_events(chunk, source, vocab, person_ids, visit_ids)
-            for table, df in tables.items():
-                stage.write(table, df)
-            # 보고용으로 필요한 컬럼만 모아 둔다(청크당 수십 KB)
-            ev["mapped"] = ev.concept_id != 0
-            evs.append(ev.groupby(["source", "vocabulary_id", "code", "domain", "kept", "mapped", "excluded"],
-                                  dropna=False)
-                         .agg(rows=("code", "size"), description=("description", "first"))
-                         .reset_index())
+        tables, ev = route_events(df, vocab)
+        for table, t in tables.items():
+            stage.write(table, t)
+        # 보고용으로 필요한 컬럼만 모아 둔다(청크당 수십 KB)
+        ev["mapped"] = ev.concept_id != 0
+        evs.append(ev.groupby(["source", "vocabulary_id", "code", "source_value", "domain", "kept",
+                               "mapped", "excluded"], dropna=False)
+                     .agg(rows=("source", "size"), description=("description", "first"))
+                     .reset_index())
     person_ids.save()
     visit_ids.save()
+    stage.write("cdm_source", cdm_source_row(cfg, vocab))
 
     db_path = out / "cdm.duckdb"
     load_duckdb(out / "staging", db_path, vocab.concepts)
@@ -93,6 +113,7 @@ def run(cfg):
     shutil.rmtree(out / "staging")
 
     summary = write_reports(pd.concat(evs, ignore_index=True), db_path, rep, vocab, paths)
+    summary["source"] = cfg["source"]
     summary["runtime_sec"] = round(time.perf_counter() - t0, 1)
     (rep / "run_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),
                                           encoding="utf-8")
@@ -161,7 +182,8 @@ def export_parquet(db_path, folder):
 
 def write_reports(ev, db_path, rep, vocab, paths):
     kept = ev[ev.kept]
-    unmapped = (kept[~kept.mapped].groupby(["source", "vocabulary_id", "code"])
+    unmapped = (kept[~kept.mapped].groupby(["source", "vocabulary_id", "code", "source_value"],
+                                           dropna=False)
                 .agg(rows=("rows", "sum"), description=("description", "first"))
                 .reset_index().sort_values("rows", ascending=False))
     unmapped.to_csv(rep / "unmapped_codes.csv", index=False, encoding="utf-8")
@@ -174,12 +196,20 @@ def write_reports(ev, db_path, rep, vocab, paths):
                       "excluded": {r: int(n) for r, n in ex.groupby("excluded").rows.sum().items()},
                       "mapped": int(k[k.mapped].rows.sum()),
                       "mapped_pct": round(100 * k[k.mapped].rows.sum() / max(k.rows.sum(), 1), 1),
-                      "distinct_codes": int(k.code.nunique()),
-                      "unmapped_codes": int(k[~k.mapped].code.nunique()),
+                      "distinct_codes": n_codes(k),
+                      "unmapped_codes": n_codes(k[~k.mapped]),
                       "to_table": {d: int(n) for d, n in k.groupby("domain").rows.sum().items()}}
     con = duckdb.connect(str(db_path), read_only=True)
     rows = {t: con.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in TABLES}
     con.close()
-    return {"vocab_dirs": [Path(d).name for d in paths["vocab_dirs"]],
+    used = set(vocab.concepts.vocabulary_id)
+    return {"cdm_version": CDM_VERSION,
+            "vocab_dirs": [Path(d).name for d in paths["vocab_dirs"]],
             "vocab_concepts": len(vocab.concepts),
+            "vocab_versions": {k: v for k, v in sorted(vocab.versions.items()) if k in used or k == "None"},
             "rows": rows, "sources": sources}
+
+
+def n_codes(ev):
+    """서로 다른 원본 코드 수. 코드가 없는 행(예: NDC 가 '0' 인 처방)은 source_value 로 센다."""
+    return len(ev[["vocabulary_id", "source_value"]].drop_duplicates())

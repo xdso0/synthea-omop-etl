@@ -1,0 +1,5 @@
+patientunitstayid,patienthealthsystemstayid,gender,age,ethnicity,hospitaladmittime24,hospitaladmitoffset,hospitaldischargeyear,hospitaldischargeoffset,hospitaladmitsource,hospitaldischargelocation,hospitaldischargestatus,uniquepid
+11,101,Male,> 89,Hispanic,08:00:00,-60,2015,2880,Emergency Department,Home,Alive,900-001
+12,101,Male,> 89,Hispanic,08:00:00,-600,2015,2340,Emergency Department,Home,Alive,900-001
+21,201,Female,50,Caucasian,23:00:00,0,2014,1440,Direct Admit,Death,Expired,900-002
+31,301,Female,,Asian,10:00:00,0,2016,100,,Home,Alive,900-003

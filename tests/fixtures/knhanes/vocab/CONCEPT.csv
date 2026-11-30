@@ -1,0 +1,10 @@
+concept_id,concept_name,domain_id,vocabulary_id,concept_class_id,standard_concept,concept_code,valid_start_date,valid_end_date,invalid_reason
+5001,Fake height,Measurement,LOINC,Clinical Observation,S,8302-2,1970-01-01,2099-12-31,
+5002,Fake HbA1c,Measurement,LOINC,Lab Test,S,4548-4,1970-01-01,2099-12-31,
+5003,Fake hypertension,Condition,SNOMED,Disorder,S,38341003,1970-01-01,2099-12-31,
+5004,Fake diabetes,Condition,SNOMED,Disorder,S,73211009,1970-01-01,2099-12-31,
+5005,Fake cm,Unit,UCUM,Unit,S,cm,1970-01-01,2099-12-31,
+5006,Fake percent,Unit,UCUM,Unit,S,%,1970-01-01,2099-12-31,
+8507,MALE,Gender,Gender,Gender,S,M,1970-01-01,2099-12-31,
+8532,FEMALE,Gender,Gender,Gender,S,F,1970-01-01,2099-12-31,
+9202,Outpatient Visit,Visit,Visit,Visit,S,OP,1970-01-01,2099-12-31,

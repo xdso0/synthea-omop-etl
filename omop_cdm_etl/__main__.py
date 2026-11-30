@@ -8,7 +8,7 @@ from .qc import run_qc
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")  # Windows 콘솔에서 한글 경로가 깨지지 않게
-    ap = argparse.ArgumentParser(prog="python -m synthea_omop")
+    ap = argparse.ArgumentParser(prog="python -m omop_cdm_etl")
     ap.add_argument("command", choices=["run", "qc"])
     ap.add_argument("--config", default="config.example.toml")
     args = ap.parse_args()

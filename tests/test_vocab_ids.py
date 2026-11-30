@@ -1,7 +1,7 @@
 import pandas as pd
 
-from synthea_omop.ids import IdMap
-from synthea_omop.vocab import load_vocab
+from omop_cdm_etl.ids import IdMap
+from omop_cdm_etl.vocab import load_vocab
 
 
 def test_lookup(vocab):

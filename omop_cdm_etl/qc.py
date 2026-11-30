@@ -38,7 +38,7 @@ def checks():
         out.append(("pk_unique", t, f"SELECT count(*) - count(DISTINCT {pk}) FROM {t}", True))
         req = " OR ".join(f"{c} IS NULL" for c, _, nn in cols if nn)
         out.append(("required_not_null", t, f"SELECT count(*) FROM {t} WHERE {req}", True))
-        if t != "person":
+        if t != "person" and "person_id" in names:
             out.append(("fk_person", t, f"SELECT count(*) FROM {t} x WHERE NOT EXISTS "
                         f"(SELECT 1 FROM person p WHERE p.person_id = x.person_id)", True))
         if "visit_occurrence_id" in names and t != "visit_occurrence":
@@ -67,6 +67,7 @@ def checks():
         out.append(("outside_observation_period", t, f"SELECT count(*) FROM {t} x WHERE NOT EXISTS "
                     f"(SELECT 1 FROM observation_period o WHERE o.person_id = x.person_id AND x.{s} "
                     f"BETWEEN o.observation_period_start_date AND o.observation_period_end_date)", True))
+    out.append(("one_row", "cdm_source", "SELECT abs(count(*) - 1) FROM cdm_source", True))
     for t, (p, _, _) in {**EVENT_TABLES, "visit_occurrence": ("visit", None, None)}.items():
         out.append(("unmapped_concept_0", t, f"SELECT count(*) FROM {t} WHERE {p}_concept_id = 0", False))
     return out

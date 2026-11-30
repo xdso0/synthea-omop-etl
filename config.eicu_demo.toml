@@ -1,0 +1,22 @@
+# eICU Collaborative Research Database Demo (v2.0.1) → OMOP CDM v5.5
+# 상대 경로는 이 파일이 있는 폴더 기준이다.
+# Athena vocabulary 위치는 PC 마다 다르니 이 파일을 config.eicu_demo.local.toml 로 복사해서
+# vocab_dirs 만 고쳐 쓰면 된다(*.local.toml 은 .gitignore 에 있다).
+source = "eicu_demo"
+
+[paths]
+source_dir = "data/eicu_demo"         # patient.csv.gz, diagnosis.csv.gz, medication.csv.gz, lab.csv.gz
+vocab_dirs = ["vocab/athena"]         # Athena 에서 받은 CONCEPT.csv, CONCEPT_RELATIONSHIP.csv
+output_dir = "output/eicu_demo"
+report_dir = "output/eicu_demo/reports"
+
+[etl]
+chunksize = 100000
+# 이 용어집의 concept 과, 거기서 'Maps to' 로 가는 대상(SNOMED, RxNorm 등)만 메모리에 올린다.
+# Gender/Race/Ethnicity/Visit/UCUM 은 QC 의 도메인 검사와 단위 매핑에 필요하다.
+vocabularies = ["ICD9CM", "ICD10CM",
+                "UCUM", "Gender", "Race", "Ethnicity", "Visit"]
+
+# 병원 입원 하나 = 방문 하나 (ICU 입실은 visit_detail 이지만 이 ETL 은 만들지 않는다)
+[visit_concept]
+inpatient = 9201      # Inpatient Visit
