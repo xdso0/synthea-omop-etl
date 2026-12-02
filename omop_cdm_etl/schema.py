@@ -1,6 +1,7 @@
 """OMOP CDM v5.5.0 테이블 정의 (이 프로젝트가 만드는 테이블만).
 
 OHDSI CommonDataModel v5.5.0 의 inst/csv/OMOP_CDMv5.5_Field_Level.csv 에서 옮겼다.
+원본: https://github.com/OHDSI/CommonDataModel (Apache License 2.0). 컬럼 이름·타입·필수 여부만 옮기고 설명 문구는 가져오지 않았다.
 컬럼 순서, 타입, 필수 여부를 그대로 따른다. 형식: (컬럼명, 타입, NOT NULL 여부)
 
 v5.4.3 과 비교하면 이 테이블들에서는 선택 컬럼 5개만 늘었다
