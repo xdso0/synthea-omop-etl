@@ -108,6 +108,68 @@ Synthea를 Athena 전체(concept 1,016만 개)로 돌려도 결과는 한 행도
 
 국민건강영양조사는 2013~2020년 원시자료로 돌려서 QC FAIL이 0개인 것을 확인했습니다. 원시자료 이용 조건 때문에 건수는 싣지 않습니다.
 
+### 원본과 CDM 행 수 대사
+
+원본에서 넘어온 행이 어디로 갔는지 표로 정리했습니다(`python -m omop_cdm_etl.reconcile reports/run_summary.json`).
+실제로 검증하는 것은 **테이블마다 여러 원본에서 보낸 행의 합이 CDM 테이블의 행 수와 같은지**입니다. 네 원본 모두 같았습니다.
+나머지 열은 기록을 보여 주는 것입니다. '매핑으로 늘어난 행'은 매핑 뒤 행 수에서 매핑 전 행 수를 뺀 값이라 그 자체로는 검증이 아니고,
+'버린 행 + 뺀 행 + 보낸 행 = 매핑 뒤 행'도 코드 구조상 거의 항상 성립합니다. 어댑터와 매핑 사이에서 행이 사라지면 '매핑으로 늘어난 행'이
+줄어드는 것으로만 보이고 따로 경고하지는 않습니다.
+
+| 원본 | 파일 | 매핑 전 | 매핑으로 늘어난 행 | 버린 행 | 뺀 행 | 테이블로 보낸 행 |
+|---|---|---:|---:|---:|---:|---:|
+| Synthea latest | conditions / medications / immunizations / procedures | 4,017 / 6,468 / 1,635 / 19,245 | 3 / 0 / 0 / 0 | 0 | 0 | 4,020 / 6,468 / 1,635 / 19,245 |
+| | observations | 86,168 | 0 | 0 | 3,225 | 82,943 |
+| Synthea apr2020 | conditions / medications / immunizations / procedures | 8,376 / 42,989 / 15,478 / 34,981 | 20 / 12 / 0 / 0 | 0 | 0 | 8,396 / 43,001 / 15,478 / 34,981 |
+| | observations | 299,697 | 0 | 0 | 30,379 | 269,318 |
+| MIMIC-IV Demo | diagnoses_icd / procedures_icd / prescriptions / labevents | 4,506 / 722 / 18,087 / 107,727 | 270 / 1 / 84 / 0 | 0 | 0 | 4,776 / 723 / 18,171 / 107,727 |
+| eICU Demo | diagnosis / medication / lab | 25,433 / 72,968 / 434,660 | 921 / 0 / 0 | 16 / 0 / 28 | 0 | 26,338 / 72,968 / 434,632 |
+
+- **매핑으로 늘어난 행**은 코드 하나가 표준 concept 둘 이상으로 매핑된 경우입니다. 예를 들어 ICD-10 `E11.22`는 "2형 당뇨병"과
+  "2형 당뇨병에 의한 만성 신장병" 두 concept으로 가고, OMOP 규칙대로 condition에 두 행이 들어갑니다.
+- **버린 행**은 eICU에서 나이가 비어 사람을 만들지 못한 3명의 기록입니다.
+- **뺀 행**은 Synthea의 QALY·DALY·QOLS와 사망원인(death로 옮김)입니다.
+- eICU 진단의 '매핑 전'은 한 칸에 적힌 코드를 나눈 뒤의 행 수입니다(원본 24,978행).
+
+### OHDSI DataQualityDashboard
+
+직접 짠 QC와 별개로, OHDSI 표준 품질 점검 도구인 DataQualityDashboard(DQD) 2.9.1을 네 원본 CDM에 돌렸습니다(`cdmVersion = "5.5"`).
+통과율은 DQD가 '해당 없음'으로 판정한 점검을 뺀 '적용된 점검' 기준입니다. 실행 오류는 네 원본 모두 0개입니다.
+
+| | Synthea latest | Synthea apr2020 | MIMIC-IV Demo | eICU Demo |
+|---|---:|---:|---:|---:|
+| 적용된 점검 | 843 | 746 | 768 | 638 |
+| 통과 | 835 | 734 | 732 | 626 |
+| **통과율** | **99.1%** | **98.4%** | **95.3%** | **98.1%** |
+
+실패한 점검을 하나씩 확인했습니다. 크게 세 가지입니다.
+
+- **MIMIC 날짜 30개(plausibleValueHigh)**: MIMIC은 재식별을 막으려고 날짜를 2100년대로 옮겨 두었습니다. "오늘 이후 날짜"
+  점검이 모든 날짜 열에서 실패합니다. MIMIC의 실패 36개 중 30개가 이것입니다.
+- **오래된 날짜(plausibleValueLow)**: Synthea는 환자의 평생을 만들어서 1950년 이전 기록이 있습니다(apr2020 관찰 시작 93명, 가장 이른 날 1912-07-21).
+- **매핑되지 않은 코드와 단위(standardConceptRecordCompleteness, sourceConceptRecordCompleteness, sourceValueCompleteness)**:
+  위 매핑률 표에서 0%로 적은 MIMIC·eICU 검사와 eICU 약, NDC가 없는 MIMIC 처방(16.7%), ICD 코드 없이 진단명만 있는 eICU 진단(14.7%),
+  Synthea 사망원인 1건, `{score}`·`{#}` 같은 단위입니다. 이런 단위는 Athena의 UCUM 용어에 아예 없습니다.
+- **Synthea 방문 종류 4개(home, virtual, snf, hospice)**: Visit concept을 설정에 적지 않아 0으로 남았습니다(latest 169행). 원본의
+  성질이 아니라 이 설정에서 고칠 수 있는 부분입니다. `config.example.toml`의 주석에 넣을 concept 번호를 적어 두었습니다.
+- **eICU measurePersonCompleteness**: eICU에서 시술·관찰 기록이 있는 사람이 거의 없다는 뜻입니다. 이 ETL은 eICU의 시술 파일을 읽지 않습니다.
+- **Synthea 검사 단위(plausibleUnitConceptIds)**: 적혈구 분포폭 검사(LOINC 788-0, 단위 %)가 Synthea 원본에서 fL로 291행 적혀 있습니다.
+- **apr2020 fkDomain 51행**: 위 '남은 FAIL'에 적은 Note 도메인 검사입니다.
+
+DQD를 돌린 방법과 바꾼 점입니다(`scripts/dqd_prepare.py`, `scripts/run_dqd.R`).
+
+- 원본 CDM은 그대로 두고 사본에 돌렸습니다. R의 duckdb 패키지(1.2.1)가 이 ETL이 쓰는 Python duckdb(2.0) 파일을 읽지 못해서,
+  사본을 오래된 저장 형식으로 만들었습니다.
+- 사본에는 Athena CONCEPT 전체를 넣었습니다. ETL이 QC용으로 넣는 concept 테이블은 필요한 용어집만 담고 빈 값을 빈 문자열로 두어서,
+  그대로 돌리면 외래키·표준 concept 점검이 거의 다 실패로 나옵니다. 처음에는 이걸 몰라 통과율이 90%대 초반으로 나왔습니다.
+- 이 ETL이 만들지 않는 테이블(provider, visit_detail 등)은 점검 대상에서 빼고, 외래키가 가리키는 네 개는 빈 테이블로 만들었습니다.
+- R DB 연결 패키지(DatabaseConnector 6.3)가 DuckDB의 시간대 확장을 불러오지 않아 `CURRENT_DATE`가 없습니다. 같은 값을 돌려주는
+  매크로를 사본에 만들었습니다.
+- 실제로 돈 점검은 27종 중 **21종**입니다. 4종은 직접 뺐습니다. 폐기 예정 3종(plausibleDuringLife, plausibleTemporalAfter,
+  plausibleGender)은 DQD가 다른 점검으로 대체됐다고 경고하고, plausibleGenderUseDescendants는 concept_ancestor가 필요한데 넣지 않았습니다.
+  나머지 2종(fkClass, measureConditionEraCompleteness)은 점검 대상에서 뺀 테이블에만 걸려 있어서 돌지 않았습니다. 이 ETL은 condition_era를
+  만들지 않으므로 measureConditionEraCompleteness를 돌렸다면 실패했을 것입니다. **성별 타당성 점검도 이번 결과에 없습니다.**
+
 ### 원본 코드 매핑률
 
 | 원본 파일 | 매핑률 | 미매핑 코드 / 전체 코드 |
@@ -224,8 +286,8 @@ ICD9로 봅니다. ICD10 교통사고 코드(V43.52 등)는 ICD9로 잘못 분�
 - **'Maps to value'를 쓰지 않습니다.** "흡연 상태 = 비흡연"처럼 질문과 답이 한 쌍인 매핑을 value_as_concept_id로 풀지 않고 글자로 둡니다.
 - **observation_period는 사람당 한 구간입니다.** 첫 기록부터 마지막 기록까지입니다.
 - **사망원인은 이름으로 맞춥니다.** concept 이름이 바뀌면 찾지 못합니다.
-- **QC가 DataQualityDashboard를 대신하지는 못합니다.** PK, 외래키, 필수값, 도메인, 표준 concept 여부, 날짜 순서, 사망 후·출생 전·
-  관찰기간 밖 기록을 SQL로 직접 확인하는 정도입니다. DQD가 v5.5를 지원하는지는 확인하지 않았습니다.
+- **직접 짠 QC는 핵심 규칙만 봅니다.** PK, 외래키, 필수값, 도메인, 표준 concept 여부, 날짜 순서, 사망 후·출생 전·관찰기간 밖 기록입니다.
+  넓은 점검은 위의 DQD 결과를 보세요. DQD에서 성별 타당성 점검은 빠져 있습니다.
 - **MIMIC과 eICU의 검사, eICU의 약은 매핑하지 않았습니다.**
 
 ## 구성
@@ -241,8 +303,11 @@ omop_cdm_etl/
   knhanes.py   국민건강영양조사 어댑터
   etl.py       설정 읽기, staging, DuckDB 적재, cdm_source, 보고서
   qc.py        품질 검사와 qc_report.md
+omop_cdm_etl/reconcile.py           원본과 CDM 행 수 대사
 scripts/compare_mimic_official.py   공식 MIMIC OMOP 판과 비교
-tests/         원본마다 손으로 만든 가짜 데이터와 테스트 27개
+scripts/dqd_prepare.py, run_dqd.R, dqd_summary.py   DQD 실행 준비, 실행, 요약
+scripts/mapping_sample.py           매핑 정확도 표본 뽑기와 집계
+tests/         원본마다 손으로 만든 가짜 데이터와 테스트 40개
 ```
 
 ## 라이선스와 인용

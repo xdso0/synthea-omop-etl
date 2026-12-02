@@ -89,11 +89,13 @@ def run(cfg):
     visit_ids = IdMap(out / "id_maps" / "visit_occurrence.csv")
     stage = Stager(out / "staging")
 
-    evs = []
+    evs, inputs = [], {}
     for kind, df in ADAPTERS[cfg["source"]](src, cfg, person_ids, visit_ids):
         if kind != "events":
             stage.write(kind, df)
             continue
+        for s, n in df.groupby("source").size().items():  # 코드 매핑 전 행 수 (대사표용)
+            inputs[s] = inputs.get(s, 0) + int(n)
         tables, ev = route_events(df, vocab)
         for table, t in tables.items():
             stage.write(table, t)
@@ -113,6 +115,8 @@ def run(cfg):
     shutil.rmtree(out / "staging")
 
     summary = write_reports(pd.concat(evs, ignore_index=True), db_path, rep, vocab, paths)
+    for s, n in inputs.items():
+        summary["sources"].setdefault(s, {})["input_rows"] = n
     summary["source"] = cfg["source"]
     summary["runtime_sec"] = round(time.perf_counter() - t0, 1)
     (rep / "run_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2),

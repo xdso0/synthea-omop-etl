@@ -1,0 +1,8 @@
+{"CheckResults": [
+ {"checkName": "isRequired", "cdmTableName": "PERSON", "failed": 0, "passed": 1, "isError": 0, "notApplicable": 0},
+ {"checkName": "isRequired", "cdmTableName": "DEATH", "failed": 0, "passed": 1, "isError": 0, "notApplicable": 0},
+ {"checkName": "plausibleAfterBirth", "cdmTableName": "DEATH", "failed": 0, "passed": 1, "isError": 0, "notApplicable": 0},
+ {"checkName": "plausibleBeforeDeath", "cdmTableName": "VISIT_OCCURRENCE", "failed": 1, "passed": 0, "isError": 0, "notApplicable": 0},
+ {"checkName": "fkDomain", "cdmTableName": "COST", "failed": 0, "passed": 0, "isError": 1, "notApplicable": 0},
+ {"checkName": "measureValueCompleteness", "cdmTableName": "NOTE", "failed": 0, "passed": 0, "isError": 0, "notApplicable": 1}
+]}
