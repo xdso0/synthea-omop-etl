@@ -33,14 +33,41 @@ flowchart LR
 
 ## 실행
 
+계정 없이 바로 돌려 보려면 Synthea 샘플과 Eunomia 용어 부분집합을 쓴다(`config.example.toml`).
+
 ```bash
 pip install -r requirements.txt
-python -m omop_cdm_etl run --config config.mimic_demo.toml   # 변환 + QC
-python -m omop_cdm_etl qc  --config config.mimic_demo.toml   # QC 만 다시
-python -m pytest
+python -m pytest                                     # 가짜 fixture 로 도는 테스트
+
+mkdir -p data vocab
+B=https://synthetichealth.github.io/synthea-sample-data/downloads
+curl -L -o data/synthea.zip $B/latest/synthea_sample_data_csv_latest.zip
+unzip -q data/synthea.zip -d data/synthea            # data/synthea/patients.csv ...
+
+E=https://raw.githubusercontent.com/OHDSI/EunomiaDatasets/main/datasets
+curl -L -o vocab/s27.zip $E/Synthea27Nj/Synthea27Nj_5.4.zip
+curl -L -o vocab/gb.zip  $E/GiBleed/GiBleed_5.3.zip
+unzip -q -j vocab/s27.zip CONCEPT.csv CONCEPT_RELATIONSHIP.csv -d vocab/synthea27nj
+unzip -q -j vocab/gb.zip GiBleed_5.3/CONCEPT.csv GiBleed_5.3/CONCEPT_RELATIONSHIP.csv -d vocab/gibleed
+
+python -m omop_cdm_etl run --config config.example.toml   # 변환 + QC, 수 초
+python -m omop_cdm_etl qc  --config config.example.toml   # QC 만 다시
 ```
 
-Python 3.11 이상. 설정 파일의 경로는 PC 마다 다르니 `config.*.local.toml` 로 복사해서 고쳐 쓴다(`.gitignore` 에 있다).
+결과는 `output/cdm.duckdb`, `output/parquet/`, `reports/qc_report.md` 에 나온다. 깨끗한 가상환경에서 이대로 돌려
+112명, QC 94 PASS / 1 FAIL 이 나오는 것을 확인했다.
+
+MIMIC, eICU 데모는 PhysioNet 에서 로그인 없이 받는다. 각 설정 파일 맨 위 주석에 폴더 구조가 있다.
+
+```bash
+M=https://physionet.org/files/mimic-iv-demo/2.2/hosp
+for f in patients admissions diagnoses_icd procedures_icd prescriptions labevents          d_icd_diagnoses d_icd_procedures d_labitems; do curl -L --create-dirs -o data/mimic_demo/hosp/$f.csv.gz $M/$f.csv.gz; done
+I=https://physionet.org/files/eicu-crd-demo/2.0.1
+for f in patient diagnosis medication lab; do curl -L --create-dirs -o data/eicu_demo/$f.csv.gz $I/$f.csv.gz; done
+```
+
+이 둘은 ICD, NDC 를 매핑해야 해서 Athena 용어가 필요하다(아래). Python 3.11 이상. 설정 파일의 경로는 PC 마다 다르니
+`config.*.local.toml` 로 복사해서 고쳐 쓴다(`.gitignore` 에 있다).
 
 ## 용어
 
